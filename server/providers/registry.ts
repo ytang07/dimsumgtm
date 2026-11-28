@@ -3,7 +3,7 @@ import type { Secrets, SecretName } from "../config";
 import type { Db } from "../db/client";
 import { parseJson } from "../db/client";
 import { createAnthropicProvider } from "./anthropic";
-import { createAzureProvider } from "./azure-openai";
+import { azureClientKind, createAzureProvider } from "./azure-openai";
 import type { ModelProvider } from "./types";
 
 export const ModelInput = z
@@ -76,7 +76,7 @@ export function createModel(db: Db, input: z.infer<typeof ModelInput>): ModelRow
       input.provider,
       input.model,
       input.endpoint ?? null,
-      input.provider === "azure-openai" ? (input.apiVersion ?? DEFAULT_AZURE_API_VERSION) : null,
+      input.provider === "azure-openai" && azureClientKind(input.endpoint!) === "dated" ? (input.apiVersion || DEFAULT_AZURE_API_VERSION) : null,
       JSON.stringify(input.caps ?? { tools: true, vision: true, computerUse: false }),
       input.inputPricePerMTok ?? null,
       input.outputPricePerMTok ?? null,
@@ -95,8 +95,17 @@ export function makeProviderFor(db: Db, secrets: Secrets): ProviderFor {
     if (!apiKey) throw new MissingKeyError(keyName);
     return m.provider === "anthropic"
       ? createAnthropicProvider({ apiKey, model: m.model })
-      : createAzureProvider({ apiKey, endpoint: m.endpoint!, apiVersion: m.apiVersion ?? DEFAULT_AZURE_API_VERSION, deployment: m.model });
+      : createAzureProvider({ apiKey, endpoint: m.endpoint!, apiVersion: m.apiVersion ?? undefined, deployment: m.model });
   };
+}
+
+// AZURE_ENDPOINT + MODEL in .env.local describe a deployment; add it once so it's ready to use.
+export function seedEnvModel(db: Db, secrets: Secrets): void {
+  const endpoint = secrets.get("AZURE_ENDPOINT");
+  const model = secrets.get("MODEL");
+  if (!endpoint || !model) return;
+  const exists = listModels(db).some((m) => m.provider === "azure-openai" && m.model === model && m.endpoint === endpoint);
+  if (!exists) createModel(db, { name: `Azure ${model}`, provider: "azure-openai", model, endpoint });
 }
 
 export function costOf(m: ModelRow | undefined, usage: { inputTokens: number; outputTokens: number }): number | null {

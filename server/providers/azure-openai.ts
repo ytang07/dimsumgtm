@@ -1,4 +1,4 @@
-import { AzureOpenAI } from "openai";
+import OpenAI, { AzureOpenAI } from "openai";
 import type { GenerateRequest, GenerateResult, Message, ModelProvider, Part } from "./types";
 
 export interface ResponsesLike {
@@ -34,21 +34,29 @@ function toItems(m: Message): unknown[] {
   return items;
 }
 
+// Azure's v1 API (…/openai/v1) takes the standard OpenAI client with no api-version;
+// older resources use the dated API through AzureOpenAI.
+export function azureClientKind(endpoint: string): "v1" | "dated" {
+  return /\/openai\/v1\/?$/.test(endpoint) ? "v1" : "dated";
+}
+
 export function createAzureProvider(opts: {
   apiKey: string;
   endpoint: string;
-  apiVersion: string;
+  apiVersion?: string;
   deployment: string;
   client?: ResponsesLike;
 }): ModelProvider {
   const client: ResponsesLike =
     opts.client ??
-    (new AzureOpenAI({
-      apiKey: opts.apiKey,
-      endpoint: opts.endpoint,
-      apiVersion: opts.apiVersion,
-      deployment: opts.deployment,
-    }) as unknown as ResponsesLike);
+    ((azureClientKind(opts.endpoint) === "v1"
+      ? new OpenAI({ apiKey: opts.apiKey, baseURL: opts.endpoint, defaultHeaders: { "api-key": opts.apiKey } })
+      : new AzureOpenAI({
+          apiKey: opts.apiKey,
+          endpoint: opts.endpoint,
+          apiVersion: opts.apiVersion ?? "2025-04-01-preview",
+          deployment: opts.deployment,
+        })) as unknown as ResponsesLike);
   return {
     async generate(req: GenerateRequest): Promise<GenerateResult> {
       const res = await client.responses.create({

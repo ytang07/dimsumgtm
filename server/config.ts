@@ -36,7 +36,7 @@ export function loadConfig(
   return config;
 }
 
-export type SecretName = "ANTHROPIC_API_KEY" | "AZURE_OPENAI_API_KEY";
+export type SecretName = "ANTHROPIC_API_KEY" | "AZURE_OPENAI_API_KEY" | "AZURE_ENDPOINT" | "MODEL";
 
 export interface Secrets {
   get(name: SecretName): string | undefined;

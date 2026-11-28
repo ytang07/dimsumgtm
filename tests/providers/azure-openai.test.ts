@@ -45,3 +45,12 @@ describe("azure provider", () => {
     expect(body.input).toContainEqual({ type: "function_call_output", call_id: "c1", output: "page" });
   });
 });
+
+describe("azure client choice", () => {
+  it("uses the v1 base URL for /openai/v1 endpoints and the dated API otherwise", async () => {
+    const { azureClientKind } = await import("../../server/providers/azure-openai");
+    expect(azureClientKind("https://r.services.ai.azure.com/openai/v1")).toBe("v1");
+    expect(azureClientKind("https://r.openai.azure.com/openai/v1/")).toBe("v1");
+    expect(azureClientKind("https://r.openai.azure.com")).toBe("dated");
+  });
+});

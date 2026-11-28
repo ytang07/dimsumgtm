@@ -63,8 +63,8 @@ export function Models() {
           </div>
           {form.provider === "azure-openai" && (
             <div className="row">
-              <label className="field grow">Endpoint<input value={form.endpoint} onChange={(e) => set("endpoint", e.target.value)} placeholder="https://your-resource.openai.azure.com" /></label>
-              <label className="field">API version<input value={form.apiVersion} onChange={(e) => set("apiVersion", e.target.value)} /></label>
+              <label className="field grow">Endpoint<input value={form.endpoint} onChange={(e) => set("endpoint", e.target.value)} placeholder="https://your-resource.openai.azure.com/openai/v1" /></label>
+              {!/\/openai\/v1\/?$/.test(form.endpoint.trim()) && <label className="field">API version<input value={form.apiVersion} onChange={(e) => set("apiVersion", e.target.value)} /></label>}
             </div>
           )}
           <div className="row">

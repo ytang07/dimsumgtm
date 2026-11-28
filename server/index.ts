@@ -6,7 +6,7 @@ import { envSecrets, loadConfig } from "./config";
 import { builtinConnectors } from "./connectors";
 import { openDb } from "./db/client";
 import { startCollect } from "./jobs/collect";
-import { makeProviderFor } from "./providers/registry";
+import { makeProviderFor, seedEnvModel } from "./providers/registry";
 import { runningCollect } from "./routes/jobs";
 import { createRunManager } from "./runs/manager";
 import { createChromeRuntime } from "./runtime/browser";
@@ -21,6 +21,7 @@ const runs = createRunManager(db);
 const recovered = runs.recoverInterrupted();
 const browser = createChromeRuntime(config.profileDir);
 const providerFor = makeProviderFor(db, secrets);
+seedEnvModel(db, secrets);
 
 const app = await buildApp({ config, db, secrets, runs, browser, connectors: builtinConnectors, providerFor });
 
