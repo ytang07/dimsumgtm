@@ -1,5 +1,5 @@
 import { chromium } from "playwright-core";
-import { marked } from "marked";
+import { renderMarkdown } from "./markdown";
 
 const CSS = `
   body { font: 13px/1.55 -apple-system, "Helvetica Neue", Arial, sans-serif; color: #1d1d1f; margin: 0; }
@@ -11,7 +11,7 @@ const CSS = `
 `;
 
 export function reportHtml(markdown: string, title: string) {
-  const body = marked.parse(markdown, { async: false }) as string;
+  const body = renderMarkdown(markdown);
   const safeTitle = title.replace(/[<>&"]/g, "");
   return `<!doctype html><html><head><meta charset="utf-8"><title>${safeTitle}</title><style>${CSS}</style></head><body>${body}</body></html>`;
 }
@@ -20,7 +20,7 @@ export function reportHtml(markdown: string, title: string) {
 export async function renderPdf(markdown: string, title: string): Promise<Buffer> {
   const browser = await chromium.launch({ channel: "chrome", headless: true });
   try {
-    const page = await browser.newPage();
+    const page = await browser.newPage({ javaScriptEnabled: false });
     await page.setContent(reportHtml(markdown, title), { waitUntil: "load" });
     return await page.pdf({ format: "A4", margin: { top: "18mm", bottom: "18mm", left: "16mm", right: "16mm" }, printBackground: true });
   } finally {

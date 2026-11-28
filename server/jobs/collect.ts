@@ -143,7 +143,7 @@ export function startCollect(deps: CollectDeps, { modelId }: { modelId: number }
     if (!jobs.length) throw new Error("No accounts to collect. Sign in on the Connectors page and press Check.");
 
     const newIds = (
-      await Promise.all(jobs.map(({ c, acc }) => collectAccount(deps, ctx, provider, c, acc, ctx.worker(`${c.name} · ${acc.handle}`, acc.id))))
+      await Promise.all(jobs.map(({ c, acc }) => collectAccount(deps, ctx, provider, c, acc, ctx.worker(`${c.name}: ${acc.handle}`, acc.id))))
     ).flat();
 
     if (newIds.length && !ctx.signal.aborted) {

@@ -6,6 +6,7 @@ import type { Db } from "../db/client";
 import { parseJson } from "../db/client";
 import type { RunEvent } from "../runs/events";
 import { readSteps, type RunManager } from "../runs/manager";
+import type { StepRow } from "../runs/events";
 
 export function runRow(r: any) {
   return {
@@ -24,6 +25,13 @@ export function runRow(r: any) {
 const workerRow = (w: any) => ({ id: w.id, label: w.label, accountId: w.account_id, status: w.status, error: w.error, finishedAt: w.finished_at });
 
 export async function runRoutes(app: FastifyInstance, { db, runs, config }: { db: Db; runs: RunManager; config?: Config }) {
+  // Screenshots are stored with absolute paths; the UI gets a URL under /api/artifacts instead.
+  const artifactUrl = (p: string | null) => {
+    if (!p || !config) return null;
+    const rel = relative(config.artifactsDir, p);
+    return rel.startsWith("..") ? null : `/api/artifacts/${rel.split("/").map(encodeURIComponent).join("/")}`;
+  };
+  const withUrl = (step: StepRow) => ({ ...step, screenshotPath: undefined, screenshotUrl: artifactUrl(step.screenshotPath) });
   app.get("/api/runs", async () => {
     const rows = db.prepare("select * from runs where user_id = 'local' order by id desc limit 50").all() as any[];
     const workers = db.prepare("select run_id, status from run_workers where run_id = ?");
@@ -35,7 +43,7 @@ export async function runRoutes(app: FastifyInstance, { db, runs, config }: { db
     if (!run) return reply.code(404).send({ error: "Run not found" });
     const workers = db.prepare("select * from run_workers where run_id = ? order by id").all(Number(req.params.id)) as any[];
     const report = db.prepare("select id from reports where run_id = ?").get(Number(req.params.id)) as { id: number } | undefined;
-    return { ...runRow(run), reportId: report?.id ?? null, workers: workers.map((w) => ({ ...workerRow(w), steps: readSteps(db, w.id) })) };
+    return { ...runRow(run), reportId: report?.id ?? null, workers: workers.map((w) => ({ ...workerRow(w), steps: readSteps(db, w.id).map(withUrl) })) };
   });
 
   app.get<{ Params: { id: string } }>("/api/runs/:id/events", async (req, reply) => {
@@ -63,7 +71,7 @@ export async function runRoutes(app: FastifyInstance, { db, runs, config }: { db
         if (seen.has(e.step.id)) return;
         seen.add(e.step.id);
       }
-      send(e.type, e);
+      send(e.type, e.type === "step" ? { ...e, step: withUrl(e.step) } : e);
       if (e.type === "run") {
         unsubscribe();
         finish();
@@ -74,7 +82,7 @@ export async function runRoutes(app: FastifyInstance, { db, runs, config }: { db
       send("worker", { type: "worker", workerId: w.id, label: w.label, status: w.status, error: w.error });
       for (const step of readSteps(db, w.id, 1000)) {
         seen.add(step.id);
-        send("step", { type: "step", workerId: w.id, step });
+        send("step", { type: "step", workerId: w.id, step: withUrl(step) });
       }
     }
     replaying = false;
