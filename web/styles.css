@@ -86,7 +86,7 @@ button.quiet { border-color: transparent; background: transparent; color: var(--
 button:disabled { opacity: 0.55; cursor: not-allowed; }
 input, select, textarea { font: inherit; color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-s); padding: 7px 10px; }
 textarea { width: 100%; resize: vertical; line-height: 1.5; }
-label.field { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--ink-2); }
+.field { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--ink-2); }
 label.field > input, label.field > select { min-width: 160px; }
 label.check { display: inline-flex; gap: 6px; align-items: center; }
 
@@ -122,7 +122,17 @@ tr.clickable:hover td { background: var(--sunk); }
 .composer:focus-within { border-color: var(--action); }
 .segmented { display: inline-flex; border: 1px solid var(--line); border-radius: var(--radius-s); overflow: hidden; }
 .segmented button { border: 0; border-radius: 0; padding: 6px 12px; background: var(--panel); color: var(--ink-2); }
-.segmented button[aria-pressed="true"] { background: var(--ink); color: var(--panel); }
+.segmented button[aria-pressed="true"] { background: color-mix(in srgb, var(--action) 20%, var(--panel)); color: var(--ink); }
+.composer .controls { align-items: flex-end; }
+.setup ol { list-style: none; margin: 16px 0; padding: 0; display: flex; flex-direction: column; }
+.setup li { display: flex; gap: 14px; align-items: center; padding: 14px 0; border-top: 1px solid var(--line-soft); }
+.setup li:last-child { border-bottom: 1px solid var(--line-soft); }
+.setup .marker { width: 26px; height: 26px; flex: none; border-radius: 50%; display: inline-grid; place-items: center; font-size: 13px; font-weight: 650; border: 1px solid var(--line); color: var(--ink-3); }
+.setup li.done .marker { background: var(--live); border-color: var(--live); color: var(--panel); }
+.setup li.done h3 { color: var(--ink-2); }
+.setup li.current .marker { border-color: var(--action); color: var(--action); }
+.setup-head { align-items: flex-end; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .figures { display: flex; gap: 28px; }
 .figures b { font-family: var(--display); font-size: 22px; display: block; }
 

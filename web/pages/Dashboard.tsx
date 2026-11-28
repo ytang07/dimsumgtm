@@ -56,67 +56,79 @@ export function Dashboard() {
   };
 
   const o = overview.data;
+  const setup = !!o && !o.posts;
   return (
     <>
       <PageHead title="Dashboard">Collect numbers from your accounts, then ask for the report you need.</PageHead>
       <ErrorNote error={error} />
-      {noModels && (
+      {noModels && !!o?.posts && (
         <div className="notice warn" style={{ marginBottom: 20 }}>
           Add a model before running anything. <a href="#/models">Add a model</a>
         </div>
       )}
 
-      <section className="panel composer stack">
-        <label htmlFor="req" className="faint">What should the report cover?</label>
-        <textarea
-          id="req"
-          value={request}
-          onChange={(e) => setRequest(e.target.value)}
-          placeholder="Top LinkedIn posts about AI agents over the last 90 days, by topic"
+      {setup ? (
+        <Setup
+          modelPicker={models.data?.length ? <ModelSelect models={models.data} value={modelId} onChange={setModelId} /> : null}
+          hasModel={!!models.data?.length}
+          hasAccounts={accounts.length > 0}
+          runningCollect={o.runningCollect}
+          canCollect={!!modelId && !busy && accounts.length > 0}
+          onCollect={collect}
         />
-        <div className="row">
-          {models.data && models.data.length > 0 && <ModelSelect models={models.data} value={modelId} onChange={setModelId} />}
-          <div className="field">
-            <span className="faint">Audience</span>
-            <div className="segmented" role="group" aria-label="Audience">
-              <button type="button" aria-pressed={audience === "me"} onClick={() => setAudience("me")}>For me</button>
-              <button type="button" aria-pressed={audience === "partner"} onClick={() => setAudience("partner")}>For a partner</button>
+      ) : (
+        <section className="panel composer stack">
+          <label htmlFor="req" className="faint">What should the report cover?</label>
+          <textarea
+            id="req"
+            value={request}
+            onChange={(e) => setRequest(e.target.value)}
+            placeholder="Top LinkedIn posts about AI agents over the last 90 days, by topic"
+          />
+          <div className="row controls">
+            {models.data && models.data.length > 0 && <ModelSelect models={models.data} value={modelId} onChange={setModelId} />}
+            <div className="field">
+              <span className="faint">Audience</span>
+              <div className="segmented" role="group" aria-label="Audience">
+                <button type="button" aria-pressed={audience === "me"} onClick={() => setAudience("me")}>For me</button>
+                <button type="button" aria-pressed={audience === "partner"} onClick={() => setAudience("partner")}>For a partner</button>
+              </div>
             </div>
+            {saved.data && saved.data.length > 0 && (
+              <label className="field">
+                Saved requests
+                <select
+                  value=""
+                  onChange={(e) => {
+                    const s = saved.data!.find((x) => x.id === Number(e.target.value));
+                    if (s) {
+                      setRequest(s.request);
+                      setAudience(s.audience);
+                    }
+                  }}
+                >
+                  <option value="">Choose…</option>
+                  {saved.data.map((s) => (
+                    <option key={s.id} value={s.id}>{s.name}</option>
+                  ))}
+                </select>
+              </label>
+            )}
+            <div className="grow" />
+            <button className="primary" disabled={!modelId || busy} onClick={writeReport}>
+              Write report
+            </button>
           </div>
-          {saved.data && saved.data.length > 0 && (
-            <label className="field">
-              Saved requests
-              <select
-                value=""
-                onChange={(e) => {
-                  const s = saved.data!.find((x) => x.id === Number(e.target.value));
-                  if (s) {
-                    setRequest(s.request);
-                    setAudience(s.audience);
-                  }
-                }}
-              >
-                <option value="">Choose…</option>
-                {saved.data.map((s) => (
-                  <option key={s.id} value={s.id}>{s.name}</option>
-                ))}
-              </select>
-            </label>
-          )}
-          <div className="grow" />
-          <button className="primary" disabled={!modelId || busy || !o?.posts} onClick={writeReport}>
-            Write report
-          </button>
-        </div>
-        {o && !o.posts && <p className="faint">Reports need collected data. Run a collection first.</p>}
-        {!request && o?.posts ? <p className="faint">Leave it empty for the standard report: top posts overall and by topic for the last 28 days, followers, and a platform comparison.</p> : null}
-      </section>
+          {!request && <p className="faint">Leave it empty for the standard report: top posts overall and by topic for the last 28 days, followers, and a platform comparison.</p>}
+        </section>
+      )}
 
+      {!(setup && !accounts.length) && (
       <section className="section">
         <div className="row" style={{ marginBottom: 12 }}>
           <h2 className="grow">Accounts</h2>
           <span className="faint">Last collected {when(o?.lastCollectedAt)}</span>
-          {o?.runningCollect ? (
+          {setup ? null : o?.runningCollect ? (
             <a className="button" href={`#/runs/${o.runningCollect}`}>Watch collection</a>
           ) : (
             <button disabled={!modelId || busy || !accounts.length} onClick={collect}>Collect now</button>
@@ -137,7 +149,7 @@ export function Dashboard() {
             No accounts yet. Sign in to your sites in the agent's browser. <a href="#/connectors">Open connectors</a>
           </div>
         )}
-        {o && (
+        {o && o.posts > 0 && (
           <div className="figures" style={{ marginTop: 16 }}>
             <div><b>{o.posts}</b><span className="faint">posts stored</span></div>
             <div><b>{o.reports}</b><span className="faint">reports</span></div>
@@ -147,11 +159,71 @@ export function Dashboard() {
         )}
       </section>
 
-      <section className="section">
-        <h2>Recent runs</h2>
-        <RunTable runs={(runs.data ?? []).slice(0, 6)} />
-      </section>
+      )}
+
+      {!(setup && !runs.data?.length) && (
+        <section className="section">
+          <h2>Recent runs</h2>
+          <RunTable runs={(runs.data ?? []).slice(0, 6)} />
+        </section>
+      )}
     </>
+  );
+}
+
+function Setup(props: {
+  modelPicker: React.ReactNode;
+  hasModel: boolean;
+  hasAccounts: boolean;
+  runningCollect: number | null;
+  canCollect: boolean;
+  onCollect: () => void;
+}) {
+  const steps = [
+    {
+      done: props.hasModel,
+      title: "Connect a model",
+      body: props.hasModel ? "The agent reads pages and writes reports with it." : <>Add Claude or Azure OpenAI. <a href="#/models">Open models</a></>,
+    },
+    {
+      done: props.hasAccounts,
+      title: "Sign in to your sites",
+      body: props.hasAccounts
+        ? "Accounts found. Untick any you don't want collected on the Connectors page."
+        : <>Sign in once in the agent's Chrome window, then press Check. <a href="#/connectors">Open connectors</a></>,
+    },
+    {
+      done: false,
+      title: "Collect your numbers",
+      body: "The first run reads the last 90 days, slowly, so it can take a while.",
+      action: props.runningCollect ? (
+        <a className="button" href={`#/runs/${props.runningCollect}`}>Watch collection</a>
+      ) : (
+        <button className="primary" disabled={!props.canCollect} onClick={props.onCollect}>Collect now</button>
+      ),
+    },
+  ];
+  const current = steps.findIndex((st) => !st.done);
+  return (
+    <section className="panel setup">
+      <div className="row setup-head">
+        <h2 className="grow">Set up your first report</h2>
+        {props.modelPicker}
+      </div>
+      <ol>
+        {steps.map((st, i) => (
+          <li key={st.title} className={st.done ? "done" : i === current ? "current" : ""}>
+            <span className="marker" aria-hidden="true">{st.done ? "✓" : i + 1}</span>
+            <div className="grow">
+              <h3>{st.title}{st.done && <span className="visually-hidden"> (done)</span>}</h3>
+              <p className="muted">{st.body}</p>
+            </div>
+            {i === current && st.action}
+          </li>
+        ))}
+      </ol>
+      <p className="faint">Once there's data, this space becomes the report writer.</p>
+    </section>
   );
 }
 
