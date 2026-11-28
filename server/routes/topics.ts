@@ -1,8 +1,10 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import type { Db } from "../db/client";
+import { MissingKeyError, type ProviderFor } from "../providers/registry";
+import { tagNewPosts } from "../topics/tag";
 
-export async function topicRoutes(app: FastifyInstance, { db }: { db: Db }) {
+export async function topicRoutes(app: FastifyInstance, { db, providerFor }: { db: Db; providerFor?: ProviderFor }) {
   const list = () => db.prepare("select id, name, status from topics where user_id = 'local' order by status, name").all();
 
   app.get("/api/topics", async () => list());
@@ -22,6 +24,19 @@ export async function topicRoutes(app: FastifyInstance, { db }: { db: Db }) {
     if (p.data.name) db.prepare("update topics set name = ? where id = ?").run(p.data.name, id);
     if (p.data.status === "rejected") db.prepare("delete from post_topics where topic_id = ? and set_by = 'model'").run(id);
     return { ok: true };
+  });
+
+  // Tags every stored post against the current list; used after adding topics. Adds tags only, never removes.
+  app.post("/api/topics/tag-all", async (req, reply) => {
+    const p = z.object({ modelId: z.number().int() }).safeParse(req.body);
+    if (!p.success || !providerFor) return reply.code(400).send({ error: "Pick a model to tag with" });
+    const ids = (db.prepare("select id from posts where user_id = 'local' order by id").all() as { id: number }[]).map((r) => r.id);
+    try {
+      const out = await tagNewPosts(db, providerFor(p.data.modelId), ids);
+      return { posts: ids.length, ...out };
+    } catch (err) {
+      return reply.code(err instanceof MissingKeyError ? 400 : 502).send({ error: (err as Error).message });
+    }
   });
 
   app.delete<{ Params: { id: string } }>("/api/topics/:id", async (req) => {

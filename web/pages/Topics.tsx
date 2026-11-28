@@ -1,6 +1,6 @@
 import { useState } from "react";
-import { api, PLATFORM_NAMES, type Topic } from "../api";
-import { ErrorNote, PageHead } from "../components/common";
+import { api, PLATFORM_NAMES, type Model, type Topic } from "../api";
+import { ErrorNote, ModelSelect, PageHead } from "../components/common";
 import { useApi } from "../hooks";
 
 interface PostItem {
@@ -31,6 +31,24 @@ export function Topics() {
   const posts = useApi<{ total: number; items: PostItem[] }>(`/api/posts?${qs}`, [qs]);
   const [name, setName] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const models = useApi<Model[]>("/api/models");
+  const [modelId, setModelId] = useState<number | null>(null);
+  const [tagging, setTagging] = useState(false);
+  const [tagResult, setTagResult] = useState<string | null>(null);
+
+  const tagAll = () =>
+    act(async () => {
+      setTagging(true);
+      setTagResult(null);
+      try {
+        const r = await api.post<{ posts: number; tagged: number; suggested: string[] }>("/api/topics/tag-all", { modelId });
+        setTagResult(
+          `Tagged ${r.tagged} of ${r.posts} posts.` + (r.suggested.length ? ` ${r.suggested.length} new suggestions below.` : ""),
+        );
+      } finally {
+        setTagging(false);
+      }
+    });
 
   const active = (topics.data ?? []).filter((t) => t.status === "active");
   const suggested = (topics.data ?? []).filter((t) => t.status === "suggested");
@@ -50,7 +68,7 @@ export function Topics() {
   return (
     <>
       <PageHead title="Topics">
-        Each new post is tagged against this list. Your own tag changes are kept on every later collection.
+        New posts are tagged against this list as they're collected. A post that names a topic, even as a hashtag, always gets it. Your own tag changes are always kept.
       </PageHead>
       <ErrorNote error={error} />
 
@@ -76,6 +94,13 @@ export function Topics() {
           <input value={name} onChange={(e) => setName(e.target.value)} placeholder="AI agents" aria-label="New topic" />
           <button type="submit" disabled={!name.trim()}>Add topic</button>
         </form>
+        <div className="row tag-all">
+          {models.data && models.data.length > 0 && <ModelSelect models={models.data} value={modelId} onChange={setModelId} />}
+          <button className="primary" disabled={!modelId || tagging} onClick={() => void tagAll()}>
+            {tagging ? "Tagging posts…" : "Tag all posts"}
+          </button>
+          <span className="faint grow">{tagResult ?? "Run after adding topics so posts you've already collected get them too. Only adds tags."}</span>
+        </div>
         {suggested.length > 0 && (
           <div className="stack" style={{ gap: 8 }}>
             <h3>Suggested from your posts</h3>

@@ -7,6 +7,12 @@ export function activeTopics(db: Db): string[] {
   return (db.prepare("select name from topics where status = 'active' and user_id = 'local' order by name").all() as { name: string }[]).map((t) => t.name);
 }
 
+// Whole-word, case-insensitive; "#databricks" counts as naming "Databricks".
+export function namesTopic(text: string, topic: string): boolean {
+  const esc = topic.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/g, "\\s+");
+  return new RegExp(`(^|[^\\p{L}\\p{N}])${esc}($|[^\\p{L}\\p{N}])`, "iu").test(text);
+}
+
 export async function tagNewPosts(db: Db, provider: ModelProvider, postIds: number[]) {
   const posts = postIds.length
     ? (db.prepare(`select id, text from posts where id in (${postIds.map(() => "?").join(",")})`).all(...postIds) as { id: number; text: string | null }[])
@@ -21,14 +27,16 @@ export async function tagNewPosts(db: Db, provider: ModelProvider, postIds: numb
   const insertSuggestion = db.prepare("insert or ignore into topics (name, status) values (?, 'suggested')");
   const active = activeTopics(db);
   const suggested = new Set<string>();
-  let tagged = 0;
+  const taggedIds = new Set<number>();
 
   for (let i = 0; i < withText.length; i += BATCH) {
     const batch = withText.slice(i, i + BATCH);
     const out = await provider.generate({
       system:
         `You tag social media posts by topic. Use only these topics: ${active.length ? active.map((t) => `"${t}"`).join(", ") : "(none yet)"}.\n` +
-        "A post can have several topics or none. Also suggest up to 5 new topic names (2–4 words) that would group these posts well and aren't in the list.",
+        "A post can have several topics or none.\n" +
+        "Also suggest up to 10 new topics that aren't in the list. Include specific technologies, products, companies and frameworks the posts name " +
+        '(for example "Databricks", "MCP", "LangGraph"), using their proper names, as well as broader themes of 2–4 words that would group several posts.',
       messages: [{ role: "user", content: [{ type: "text", text: batch.map((p) => `Post ${p.id}:\n${(p.text ?? "").slice(0, 1200)}`).join("\n\n---\n\n") }] }],
       tools: [
         {
@@ -52,14 +60,20 @@ export async function tagNewPosts(db: Db, provider: ModelProvider, postIds: numb
     db.transaction(() => {
       for (const t of args.tags ?? []) {
         if (!allowedIds.has(Number(t.postId))) continue;
-        let any = false;
         for (const name of t.topics ?? []) {
           const topic = topicId.get(String(name).toLowerCase());
           if (topic?.status !== "active") continue;
           insertTag.run(Number(t.postId), topic.id);
-          any = true;
+          taggedIds.add(Number(t.postId));
         }
-        if (any) tagged++;
+      }
+      // A post that names a topic outright always gets it, whatever the model said.
+      for (const p of batch) {
+        for (const name of active) {
+          if (!namesTopic(p.text ?? "", name)) continue;
+          insertTag.run(p.id, topicId.get(name.toLowerCase()).id);
+          taggedIds.add(p.id);
+        }
       }
       for (const s of args.suggestions ?? []) {
         const name = String(s).trim().slice(0, 60);
@@ -70,5 +84,5 @@ export async function tagNewPosts(db: Db, provider: ModelProvider, postIds: numb
       }
     })();
   }
-  return { tagged, untagged: noText.length, suggested: [...suggested] };
+  return { tagged: taggedIds.size, untagged: noText.length, suggested: [...suggested] };
 }

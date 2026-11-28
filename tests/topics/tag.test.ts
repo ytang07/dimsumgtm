@@ -53,4 +53,28 @@ describe("tagNewPosts", () => {
       { name: "hiring", set_by: "user" },
     ]);
   });
+
+  it("tags a post that names a topic even when the model misses it, matching whole words only", async () => {
+    const { db, post, topic } = seed();
+    topic("Databricks");
+    topic("Omnigent");
+    topic("MCP");
+    const a = post("1", "Shipped on #databricks today with Omnigent");
+    const b = post("2", "MCPs everywhere");
+    const provider = scriptedProvider([[call("tag_posts", { tags: [], suggestions: [] })]]);
+    const out = await tagNewPosts(db, provider, [a, b]);
+    expect(tagsOf(db, a).map((t: any) => t.name)).toEqual(["Databricks", "Omnigent"]);
+    expect(tagsOf(db, b)).toEqual([]);
+    expect(out.tagged).toBe(1);
+  });
+
+  it("asks for specific technologies as well as themes", async () => {
+    const { db, post } = seed();
+    const p = post("1", "Running agents on Databricks");
+    const provider = scriptedProvider([[call("tag_posts", { tags: [], suggestions: ["Databricks"] })]]);
+    const out = await tagNewPosts(db, provider, [p]);
+    expect(provider.requests[0].system).toMatch(/specific technologies/i);
+    expect(out.suggested).toEqual(["Databricks"]);
+  });
 });
+

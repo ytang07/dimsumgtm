@@ -50,7 +50,7 @@ export async function buildApp(deps: Partial<AppDeps>): Promise<FastifyInstance>
   const { db, secrets, runs, browser, connectors, config } = deps;
   const providerFor = deps.providerFor ?? (db && secrets ? makeProviderFor(db, secrets) : undefined);
   if (db && secrets) await app.register(async (a) => modelRoutes(a, { db, secrets }));
-  if (db) await app.register(async (a) => topicRoutes(a, { db }));
+  if (db) await app.register(async (a) => topicRoutes(a, { db, providerFor }));
   if (db) await app.register(async (a) => settingsRoutes(a, { db }));
   if (db && runs) await app.register(async (a) => runRoutes(a, { db, runs, config }));
   if (db && runs && providerFor) await app.register(async (a) => reportRoutes(a, { db, runs, providerFor }));
