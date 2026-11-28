@@ -8,6 +8,7 @@ import { connectorRoutes } from "./routes/connectors";
 import { healthRoutes } from "./routes/health";
 import { modelRoutes } from "./routes/models";
 import { runRoutes } from "./routes/runs";
+import { topicRoutes } from "./routes/topics";
 
 // Each part is optional so tests can build the app with only what they need.
 export interface AppDeps {
@@ -24,6 +25,7 @@ export async function buildApp(deps: Partial<AppDeps>): Promise<FastifyInstance>
   await app.register(healthRoutes);
   const { db, secrets, runs, browser, connectors, config } = deps;
   if (db && secrets) await app.register(async (a) => modelRoutes(a, { db, secrets }));
+  if (db) await app.register(async (a) => topicRoutes(a, { db }));
   if (db && runs) await app.register(async (a) => runRoutes(a, { db, runs, config }));
   if (db && browser && connectors) await app.register(async (a) => connectorRoutes(a, { db, browser, connectors }));
   return app;
