@@ -25,6 +25,7 @@ export function Dashboard() {
 
   const noModels = models.data && !models.data.length;
   const accounts = (connectors.data ?? []).flatMap((c) => c.accounts.map((a) => ({ ...a, connector: c })));
+  const collectable = accounts.filter((a) => a.included && a.connector.enabled && a.connector.status === "signed_in");
 
   const collect = async () => {
     if (!modelId) return;
@@ -71,9 +72,9 @@ export function Dashboard() {
         <Setup
           modelPicker={models.data?.length ? <ModelSelect models={models.data} value={modelId} onChange={setModelId} /> : null}
           hasModel={!!models.data?.length}
-          hasAccounts={accounts.length > 0}
+          hasAccounts={collectable.length > 0}
           runningCollect={o.runningCollect}
-          canCollect={!!modelId && !busy && accounts.length > 0}
+          canCollect={!!modelId && !busy && collectable.length > 0}
           onCollect={collect}
         />
       ) : (
@@ -131,7 +132,7 @@ export function Dashboard() {
           {setup ? null : o?.runningCollect ? (
             <a className="button" href={`#/runs/${o.runningCollect}`}>Watch collection</a>
           ) : (
-            <button disabled={!modelId || busy || !accounts.length} onClick={collect}>Collect now</button>
+            <button disabled={!modelId || busy || !collectable.length} title={collectable.length ? undefined : "No signed-in accounts"} onClick={collect}>Collect now</button>
           )}
         </div>
         {accounts.length ? (

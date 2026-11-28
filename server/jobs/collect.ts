@@ -10,7 +10,7 @@ import type { Db } from "../db/client";
 import { runAgent as realRunAgent, type AgentResult, type RunAgentOpts } from "../engine/loop";
 import type { ProviderFor } from "../providers/registry";
 import type { ModelProvider } from "../providers/types";
-import { checkConnector, homeUrlOf } from "../routes/connectors";
+import { homeUrlOf } from "../routes/connectors";
 import type { RunCtx, RunManager, WorkerHandle } from "../runs/manager";
 import type { BrowserRuntime } from "../runtime/browser";
 import { humanDelay } from "../runtime/browser";
@@ -131,16 +131,17 @@ async function collectAccount(
 export function startCollect(deps: CollectDeps, { modelId }: { modelId: number }): number {
   return deps.runs.start("collect", { modelId }, modelId, async (ctx) => {
     const provider = deps.providerFor(modelId);
-    const enabled = deps.connectors.filter((c) => c.kind === "site" && c.capabilities[CAPABILITY] && connectorState(deps.db, c).enabled);
-    for (const c of enabled) {
-      if (!accountsFor(deps.db, c.id).length) await checkConnector(deps.db, deps.browser, c).catch(() => {});
-    }
-    const jobs = enabled.flatMap((c) =>
+    // Only sites the Connectors page has confirmed as signed in; others are never opened.
+    const connected = deps.connectors.filter((c) => {
+      const st = connectorState(deps.db, c);
+      return c.kind === "site" && c.capabilities[CAPABILITY] && st.enabled && st.status === "signed_in";
+    });
+    const jobs = connected.flatMap((c) =>
       accountsFor(deps.db, c.id)
         .filter((a) => a.included)
         .map((acc) => ({ c, acc })),
     );
-    if (!jobs.length) throw new Error("No accounts to collect. Sign in on the Connectors page and press Check.");
+    if (!jobs.length) throw new Error("No signed-in accounts to collect. Sign in on the Connectors page and press Check.");
 
     const newIds = (
       await Promise.all(jobs.map(({ c, acc }) => collectAccount(deps, ctx, provider, c, acc, ctx.worker(`${c.name}: ${acc.handle}`, acc.id))))

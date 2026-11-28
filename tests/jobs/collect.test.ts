@@ -35,6 +35,9 @@ function setup(opts: { connectors: ReturnType<typeof testConnector>[]; agent?: (
       return opts.agent ? opts.agent(o) : { status: "done", records: [postItem("a1")], usage: { inputTokens: 5, outputTokens: 1 } };
     },
   };
+  for (const c of opts.connectors) {
+    db.prepare("insert into connector_settings (connector_id, mode, status) values (?, ?, 'signed_in')").run(c.id, c.defaultMode);
+  }
   return { db, runs, deps, agentCalls, tagged };
 }
 
@@ -102,7 +105,7 @@ describe("collect job", () => {
   it("fails desktop-mode workers with a clear message", async () => {
     const { db, runs, deps } = setup({ connectors: [testConnector()] });
     addAccount(db, "test", "me");
-    db.prepare("insert into connector_settings (connector_id, mode) values ('test', 'desktop')").run();
+    db.prepare("update connector_settings set mode = 'desktop' where connector_id = 'test'").run();
     const id = startCollect(deps, { modelId: 1 });
     await runs.waitFor(id);
     expect(workerStatuses(db, id)[0]).toMatchObject({ status: "failed", error: "Desktop mode is not available yet" });
@@ -115,9 +118,32 @@ describe("collect job", () => {
     addAccount(db, "test", "page");
     addAccount(db, "off", "x");
     db.prepare("update accounts set included = 0 where id != ? and platform = 'test'").run(a);
-    db.prepare("insert into connector_settings (connector_id, mode, enabled) values ('off', 'browser', 0)").run();
+    db.prepare("update connector_settings set enabled = 0 where connector_id = 'off'").run();
     const id = startCollect(deps, { modelId: 1 });
     await runs.waitFor(id);
     expect(workerStatuses(db, id).filter((w: any) => w.label !== "Topics")).toHaveLength(1);
+  });
+
+  it("only collects from sites marked signed in, and never opens the others", async () => {
+    const opened: string[] = [];
+    const never = testConnector({ id: "never", name: "Never", auth: { loginUrl: "http://127.0.0.1/login", checkSignedIn: async () => (opened.push("never"), { signedIn: true }) } });
+    const { db, runs, deps } = setup({ connectors: [testConnector(), never] });
+    db.prepare("update connector_settings set status = 'unknown' where connector_id = 'never'").run();
+    addAccount(db, "test", "me");
+    addAccount(db, "never", "n");
+    const id = startCollect(deps, { modelId: 1 });
+    await runs.waitFor(id);
+    const labels = workerStatuses(db, id).map((w: any) => w.label).filter((l: string) => l !== "Topics");
+    expect(labels).toEqual(["Test: @me"]);
+    expect(opened).toEqual([]);
+  });
+
+  it("fails clearly when no site is signed in", async () => {
+    const { db, runs, deps } = setup({ connectors: [testConnector()] });
+    db.prepare("update connector_settings set status = 'signed_out'").run();
+    addAccount(db, "test", "me");
+    const id = startCollect(deps, { modelId: 1 });
+    await runs.waitFor(id);
+    expect((db.prepare("select error from runs where id = ?").get(id) as any).error).toMatch(/No signed-in accounts/);
   });
 });
