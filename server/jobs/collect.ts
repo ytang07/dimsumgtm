@@ -94,7 +94,7 @@ async function collectAccount(
     let cutOff: string | undefined;
     if (cap.run) {
       try {
-        const raw = await cap.run({ page, account, since: win.since, refreshSince: win.refreshSince, pace: () => humanDelay(1500, 5000, win.backfill ? 2 : 1) });
+        const raw = await cap.run({ page, account, since: win.since, refreshSince: win.refreshSince, pace: () => humanDelay(1500, 5000, win.backfill ? 2 : 1), log: (m) => w.step({ kind: "log", payload: m }) });
         const parsed = raw.map((r) => AnalyticsRecord.safeParse(r));
         const bad = parsed.findIndex((p) => !p.success);
         if (bad >= 0 || !parsed.length) {

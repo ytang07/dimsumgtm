@@ -15,6 +15,7 @@ export interface CapabilityCtx {
   since: Date;
   refreshSince: Date;
   pace(): Promise<void>;
+  log?(message: string): void;
 }
 
 export interface Capability {

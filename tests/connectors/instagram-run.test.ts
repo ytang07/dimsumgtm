@@ -3,12 +3,19 @@ import type { AddressInfo } from "node:net";
 import { chromium, type Browser } from "playwright-core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { AnalyticsRecord } from "../../server/connectors/analytics";
-import { instagramRun, parseInsights } from "../../server/connectors/instagram";
+import { captionFromOgTitle, instagramRun, parseInsights } from "../../server/connectors/instagram";
 
 describe("parseInsights", () => {
   it("takes the first number after each label", () => {
     const text = "Views\nViews\n142\nFollowers\nNon-followers\nViewers\n129\nInteractions\nInteractions\n3\nLikes\n1\nComments\n0\nSaves\n1\nShares\n1.2K";
     expect(parseInsights(text)).toEqual({ views: "142", likes: "1", comments: "0", saves: "1", shares: "1.2K" });
+  });
+});
+
+describe("captionFromOgTitle", () => {
+  it("takes the quoted caption", () => {
+    expect(captionFromOgTitle('Open Source Software for AI on Instagram: "Skill vs MCP.\n\n#AIAgents"')).toBe("Skill vs MCP.\n\n#AIAgents");
+    expect(captionFromOgTitle("Instagram")).toBeUndefined();
   });
 });
 
@@ -38,8 +45,8 @@ beforeAll(async () => {
     let m = /^\/p\/(\w+)\/$/.exec(url);
     if (m && posts[m[1]]) {
       const p = posts[m[1]];
-      return void res.end(html(`<article><h1>${p.caption}</h1><a href="#">1 like</a><time datetime="${p.date}">x</time>
-        <button onclick="location.href='/insights/media/${m[1]}/'">View insights</button></article>`));
+      return void res.end(`<!doctype html><html><head><title>Instagram</title><meta property="og:title" content='OSS on Instagram: "${p.caption}"'></head><body><article><a href="#">1 like</a><time datetime="${p.date}">x</time>
+        <button onclick="location.href='/insights/media/${m[1]}/'">View insights</button></article></body></html>`);
     }
     m = /^\/insights\/media\/(\w+)\/$/.exec(url);
     if (m && posts[m[1]]) {

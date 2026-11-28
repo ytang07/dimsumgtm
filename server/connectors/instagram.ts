@@ -18,6 +18,12 @@ export function parseInsights(text: string): Partial<Record<(typeof LABELS)[keyo
   return out;
 }
 
+// og:title reads `<name> on Instagram: "<caption>"`.
+export function captionFromOgTitle(title: string | null | undefined): string | undefined {
+  const m = /on Instagram: "([\s\S]*)"\s*$/.exec(title ?? "");
+  return m?.[1].trim() || undefined;
+}
+
 const POST_LINK = /\/(p|reel)\/([\w-]+)\/?/;
 
 async function gridLinks(page: Page): Promise<{ id: string; reel: boolean }[]> {
@@ -79,7 +85,8 @@ export async function instagramRun(ctx: CapabilityCtx, base = "https://www.insta
           continue;
         }
         old = 0;
-        const text = await postPage.locator("h1").first().innerText({ timeout: 2_000 }).catch(() => undefined);
+        const ogTitle = await postPage.locator('meta[property="og:title"]').first().getAttribute("content", { timeout: 2_000 }).catch(() => null);
+        const text = captionFromOgTitle(ogTitle);
         const carousel = !link.reel && (await postPage.locator('button[aria-label="Next"]').count()) > 0;
         const postText = await postPage.locator("body").innerText();
         const likes = /([\d.,]+[KkMm]?)\s+likes?\b/.exec(postText)?.[1];
@@ -94,6 +101,7 @@ export async function instagramRun(ctx: CapabilityCtx, base = "https://www.insta
           counts = { ...counts, ...parseInsights(await postPage.locator("body").innerText()) };
           sourceUrl = postPage.url();
         }
+        if ((records.length) % 10 === 0) ctx.log?.(`Read ${records.length} posts so far (latest ${publishedAt?.slice(0, 10) ?? "undated"}).`);
         records.push({
           type: "post",
           sourceUrl,
