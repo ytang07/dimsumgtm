@@ -10,7 +10,7 @@ export function runningCollect(db: CollectDeps["db"]): number | null {
 export async function jobRoutes(app: FastifyInstance, deps: CollectDeps) {
   const { db } = deps;
   app.post("/api/collect", async (req, reply) => {
-    const p = z.object({ modelId: z.number().int() }).safeParse(req.body);
+    const p = z.object({ modelId: z.number().int(), query: z.string().max(200).optional() }).safeParse(req.body);
     if (!p.success) return reply.code(400).send({ error: "Pick a model to drive the agent" });
     const running = runningCollect(db);
     if (running) return reply.code(409).send({ error: "A collection is already running", runId: running });

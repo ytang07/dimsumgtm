@@ -61,7 +61,7 @@ export function lastSuccessfulCollect(db: Db, accountId: number): Date | null {
   const row = db
     .prepare(
       `select max(w.finished_at) t from run_workers w join runs r on r.id = w.run_id
-       where w.account_id = ? and w.status = 'done' and r.job = 'collect'`,
+       where w.account_id = ? and w.status = 'done' and r.job = 'collect' and json_extract(r.params, '$.query') is null`,
     )
     .get(accountId) as { t: number | null };
   return row.t ? new Date(row.t) : null;

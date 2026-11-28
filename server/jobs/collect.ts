@@ -32,12 +32,20 @@ export interface CollectDeps {
 
 const day = (d: Date) => d.toISOString().slice(0, 10);
 
-function instructions(since: Date, refreshSince: Date, backfill: boolean) {
+// "ai agents, evals" → ["ai agents", "evals"]
+export function queryTerms(query: string | undefined): string[] {
+  return (query ?? "").split(",").map((t) => t.trim().toLowerCase()).filter(Boolean);
+}
+
+const mentions = (text: string | undefined, terms: string[]) => !!text && terms.some((t) => text.toLowerCase().includes(t));
+
+function instructions(since: Date, refreshSince: Date, backfill: boolean, terms: string[]) {
   return [
     backfill ? "This is the first collection for this account, so go back through older posts." : "This is a routine collection.",
     `Record posts published on or after ${day(since)}.`,
     refreshSince < since ? `Also record fresh numbers for posts published on or after ${day(refreshSince)}.` : "",
     `Record exactly one item with type "account" (followers and any account totals shown), and one item with type "post" per post.`,
+    terms.length ? `Only record posts whose text mentions any of: ${terms.map((t) => `"${t}"`).join(", ")}. Skip the rest, but still record the account item.` : "",
     `For each post include url, externalId (the post's id from its URL), publishedAt (ISO date) when shown, format, the full caption or text, and every count shown.`,
   ]
     .filter(Boolean)
@@ -51,6 +59,7 @@ async function collectAccount(
   c: Connector,
   acc: AccountRow,
   w: WorkerHandle,
+  terms: string[],
 ): Promise<number[]> {
   const cap = c.capabilities[CAPABILITY];
   const mode = connectorState(deps.db, c).mode;
@@ -71,9 +80,15 @@ async function collectAccount(
     }
 
     const now = new Date();
-    const win = collectWindow(lastSuccessfulCollect(deps.db, acc.id), now, deps.settings());
+    // A filtered run looks across the whole backfill period and leaves the incremental marker alone.
+    const win = collectWindow(terms.length ? null : lastSuccessfulCollect(deps.db, acc.id), now, deps.settings());
     const account: DiscoveredAccount = { externalId: acc.externalId, handle: acc.handle, kind: acc.kind };
-    w.step({ kind: "log", payload: `Collecting since ${day(win.since)}${win.backfill ? " (first run, going back further)" : ""}.` });
+    w.step({
+      kind: "log",
+      payload: terms.length
+        ? `Collecting your posts since ${day(win.since)} that mention ${terms.join(" or ")}.`
+        : `Collecting since ${day(win.since)}${win.backfill ? " (first run, going back further)" : ""}.`,
+    });
 
     let records: AnalyticsRecord[] | null = null;
     if (cap.run) {
@@ -103,7 +118,7 @@ async function collectAccount(
         connector: c,
         capability: cap,
         account,
-        instructions: instructions(win.since, win.refreshSince, win.backfill),
+        instructions: instructions(win.since, win.refreshSince, win.backfill, terms),
         signal: ctx.signal,
         onStep: (s) => w.step(s),
         artifactsDir: join(deps.artifactsDir, String(ctx.runId)),
@@ -116,6 +131,12 @@ async function collectAccount(
       if (status === "signed_out") saveConnectorState(deps.db, c, { status: "signed_out", checkedAt: Date.now() });
     }
 
+    if (terms.length) {
+      const before = records.length;
+      records = records.filter((r) => r.type !== "post" || mentions(r.text, terms));
+      const dropped = before - records.length;
+      if (dropped) w.step({ kind: "log", payload: `Left out ${dropped} posts that don't mention the query.` });
+    }
     const saved = saveRecords(deps.db, { runId: ctx.runId, accountId: acc.id, records, capturedAt: now });
     w.step({ kind: "log", payload: `Saved ${saved.posts} posts (${saved.newPostIds.length} new) and ${saved.snapshots} snapshots.` });
     w.end(status, error, usage);
@@ -128,8 +149,10 @@ async function collectAccount(
   }
 }
 
-export function startCollect(deps: CollectDeps, { modelId }: { modelId: number }): number {
-  return deps.runs.start("collect", { modelId }, modelId, async (ctx) => {
+export function startCollect(deps: CollectDeps, { modelId, query }: { modelId: number; query?: string }): number {
+  const terms = queryTerms(query);
+  const params = terms.length ? { modelId, query: terms.join(", ") } : { modelId };
+  return deps.runs.start("collect", params, modelId, async (ctx) => {
     const provider = deps.providerFor(modelId);
     // Only sites the Connectors page has confirmed as signed in; others are never opened.
     const connected = deps.connectors.filter((c) => {
@@ -144,7 +167,7 @@ export function startCollect(deps: CollectDeps, { modelId }: { modelId: number }
     if (!jobs.length) throw new Error("No signed-in accounts to collect. Sign in on the Connectors page and press Check.");
 
     const newIds = (
-      await Promise.all(jobs.map(({ c, acc }) => collectAccount(deps, ctx, provider, c, acc, ctx.worker(`${c.name}: ${acc.handle}`, acc.id))))
+      await Promise.all(jobs.map(({ c, acc }) => collectAccount(deps, ctx, provider, c, acc, ctx.worker(`${c.name}: ${acc.handle}`, acc.id), terms)))
     ).flat();
 
     if (newIds.length && !ctx.signal.aborted) {

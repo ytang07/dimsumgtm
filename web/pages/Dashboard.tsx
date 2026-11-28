@@ -11,6 +11,7 @@ export function Dashboard() {
   const saved = useApi<SavedRequest[]>("/api/saved-requests");
   const [modelId, setModelId] = useState<number | null>(null);
   const [request, setRequest] = useState("");
+  const [query, setQuery] = useState("");
   const [audience, setAudience] = useState<"me" | "partner">("me");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -32,7 +33,7 @@ export function Dashboard() {
     setBusy(true);
     setError(null);
     try {
-      const { runId } = await api.post<{ runId: number }>("/api/collect", { modelId });
+      const { runId } = await api.post<{ runId: number }>("/api/collect", { modelId, ...(query.trim() && { query: query.trim() }) });
       go(`runs/${runId}`);
     } catch (e: any) {
       if (e.body?.runId) go(`runs/${e.body.runId}`);
@@ -132,7 +133,19 @@ export function Dashboard() {
           {setup ? null : o?.runningCollect ? (
             <a className="button" href={`#/runs/${o.runningCollect}`}>Watch collection</a>
           ) : (
-            <button disabled={!modelId || busy || !collectable.length} title={collectable.length ? undefined : "No signed-in accounts"} onClick={collect}>Collect now</button>
+            <>
+              <input
+                className="collect-query"
+                aria-label="Only collect posts that mention"
+                placeholder="Only posts mentioning… (optional)"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                onKeyDown={(e) => e.key === "Enter" && collectable.length && modelId && !busy && collect()}
+              />
+              <button disabled={!modelId || busy || !collectable.length} title={collectable.length ? undefined : "No signed-in accounts"} onClick={collect}>
+                {query.trim() ? "Collect matching posts" : "Collect now"}
+              </button>
+            </>
           )}
         </div>
         {accounts.length ? (
@@ -247,7 +260,7 @@ export function RunTable({ runs }: { runs: Run[] }) {
               {r.error ??
                 (r.job === "report"
                   ? (r.params?.request ?? "").slice(0, 70)
-                  : `${r.workers?.filter((w) => w === "done").length ?? 0} of ${r.workers?.length ?? 0} done`)}
+                  : `${r.params?.query ? `Posts mentioning ${r.params.query}. ` : ""}${r.workers?.filter((w) => w === "done").length ?? 0} of ${r.workers?.length ?? 0} done`)}
             </td>
           </tr>
         ))}

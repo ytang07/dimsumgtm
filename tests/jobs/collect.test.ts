@@ -146,4 +146,28 @@ describe("collect job", () => {
     await runs.waitFor(id);
     expect((db.prepare("select error from runs where id = ?").get(id) as any).error).toMatch(/No signed-in accounts/);
   });
+
+  it("with a query, keeps only your posts that mention it, and doesn't move the incremental window", async () => {
+    const { db, runs, deps, agentCalls } = setup({
+      connectors: [testConnector()],
+      agent: async () => ({
+        status: "done",
+        records: [
+          { type: "account", sourceUrl: "http://127.0.0.1/a", followers: "100" },
+          { ...postItem("p1"), text: "Shipping AI Agents at work" },
+          { ...postItem("p2"), text: "Lunch photos" },
+          { ...postItem("p3"), text: "notes on evals" },
+        ] as any,
+        usage: { inputTokens: 1, outputTokens: 1 },
+      }),
+    });
+    const acc = addAccount(db, "test", "me");
+    const id = startCollect(deps, { modelId: 1, query: "ai agents, evals" });
+    await runs.waitFor(id);
+    const ids = (db.prepare("select external_id from posts order by external_id").all() as any[]).map((r) => r.external_id);
+    expect(ids).toEqual(["p1", "p3"]);
+    expect(agentCalls[0].instructions).toContain('"ai agents", "evals"');
+    const { lastSuccessfulCollect } = await import("../../server/collect/store");
+    expect(lastSuccessfulCollect(db, acc)).toBeNull();
+  });
 });

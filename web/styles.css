@@ -133,6 +133,8 @@ tr.clickable:hover td { background: var(--sunk); }
 .setup li.current .marker { border-color: var(--action); color: var(--action); }
 .setup-head { align-items: flex-end; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.collect-query { width: 240px; }
+@media (max-width: 860px) { .collect-query { width: 100%; } }
 .figures { display: flex; gap: 28px; }
 .figures b { font-family: var(--display); font-size: 22px; display: block; }
 
