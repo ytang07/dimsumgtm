@@ -1,5 +1,119 @@
-import { defineConnector } from "./define";
+import type { Page } from "playwright-core";
+import { parseCount } from "./analytics";
+import { defineConnector, type CapabilityCtx } from "./define";
 import { analyticsOutput, hasCookie, readLimits, RECORD_GUIDE } from "./shared";
+
+const LABELS = { Views: "views", Likes: "likes", Comments: "comments", Saves: "saves", Shares: "shares" } as const;
+
+// The insights page lists each label followed by its number ("Views", "142").
+export function parseInsights(text: string): Partial<Record<(typeof LABELS)[keyof typeof LABELS], string>> {
+  const lines = text.split("\n").map((l) => l.trim()).filter(Boolean);
+  const out: Partial<Record<string, string>> = {};
+  for (const [label, key] of Object.entries(LABELS)) {
+    const i = lines.indexOf(label);
+    if (i < 0) continue;
+    const value = lines.slice(i + 1).find((l) => parseCount(l) !== null);
+    if (value !== undefined) out[key] = value;
+  }
+  return out;
+}
+
+const POST_LINK = /\/(p|reel)\/([\w-]+)\/?/;
+
+async function gridLinks(page: Page): Promise<{ id: string; reel: boolean }[]> {
+  const hrefs = await page.locator("a[href]").evaluateAll((as) => as.map((a) => a.getAttribute("href") ?? ""));
+  const seen = new Set<string>();
+  const out: { id: string; reel: boolean }[] = [];
+  for (const h of hrefs) {
+    const m = POST_LINK.exec(h);
+    if (m && !seen.has(m[2])) {
+      seen.add(m[2]);
+      out.push({ id: m[2], reel: m[1] === "reel" });
+    }
+  }
+  return out;
+}
+
+const MAX_POSTS = 200;
+const OLD_IN_A_ROW = 3; // pinned posts can be older than the ones after them
+
+// Reads the profile, then each post and its insights page, newest first, until posts are older than the cutoff.
+export async function instagramRun(ctx: CapabilityCtx, base = "https://www.instagram.com"): Promise<unknown[]> {
+  const { page, account } = ctx;
+  const handle = account.handle.replace(/^@/, "");
+  if (handle === "me") throw new Error("Profile handle unknown; press Check on the Connectors page");
+  const cutoff = Math.min(ctx.since.getTime(), ctx.refreshSince.getTime());
+
+  const profileUrl = `${base}/${handle}/`;
+  await page.goto(profileUrl, { waitUntil: "domcontentloaded" });
+  await page.waitForLoadState("networkidle", { timeout: 5_000 }).catch(() => {});
+  const profileText = await page.locator("body").innerText();
+  const followers = /([\d.,]+[KkMm]?)\s+followers/.exec(profileText)?.[1];
+  const records: unknown[] = [{ type: "account", sourceUrl: page.url(), ...(followers && { followers }) }];
+
+  const postPage = await page.context().newPage();
+  try {
+    const done = new Set<string>();
+    let old = 0;
+    let stalled = 0;
+    while (old < OLD_IN_A_ROW && done.size < MAX_POSTS && stalled < 2) {
+      const next = (await gridLinks(page)).filter((l) => !done.has(l.id));
+      if (!next.length) {
+        await page.mouse.wheel(0, 4000);
+        await page.waitForTimeout(1500);
+        stalled++;
+        continue;
+      }
+      stalled = 0;
+      for (const link of next) {
+        if (old >= OLD_IN_A_ROW || done.size >= MAX_POSTS) break;
+        done.add(link.id);
+        await ctx.pace();
+        await postPage.goto(`${base}/p/${link.id}/`, { waitUntil: "domcontentloaded" });
+        await postPage.waitForLoadState("networkidle", { timeout: 5_000 }).catch(() => {});
+        const publishedAt = await postPage.locator("time[datetime]").first().getAttribute("datetime", { timeout: 5_000 }).catch(() => null);
+        if (publishedAt && Date.parse(publishedAt) < cutoff) {
+          old++;
+          continue;
+        }
+        old = 0;
+        const text = await postPage.locator("h1").first().innerText({ timeout: 2_000 }).catch(() => undefined);
+        const carousel = !link.reel && (await postPage.locator('button[aria-label="Next"]').count()) > 0;
+        const postText = await postPage.locator("body").innerText();
+        const likes = /([\d.,]+[KkMm]?)\s+likes?\b/.exec(postText)?.[1];
+        let sourceUrl = postPage.url();
+        let counts: ReturnType<typeof parseInsights> = likes ? { likes } : {};
+        const insights = postPage.getByRole("button", { name: /view insights/i }).first();
+        if (await insights.count()) {
+          await insights.click();
+          await postPage.waitForURL(/\/insights\/media\//, { timeout: 15_000 });
+          await postPage.waitForLoadState("networkidle", { timeout: 5_000 }).catch(() => {});
+          await postPage.getByText("Views", { exact: true }).first().waitFor({ timeout: 10_000 }).catch(() => {});
+          counts = { ...counts, ...parseInsights(await postPage.locator("body").innerText()) };
+          sourceUrl = postPage.url();
+        }
+        records.push({
+          type: "post",
+          sourceUrl,
+          url: `https://www.instagram.com/p/${link.id}/`,
+          externalId: link.id,
+          ...(publishedAt && { publishedAt }),
+          format: link.reel ? "reel" : carousel ? "carousel" : "image",
+          ...(text && { text }),
+          ...counts,
+        });
+      }
+      if (old < OLD_IN_A_ROW) {
+        await page.mouse.wheel(0, 4000);
+        await page.waitForTimeout(1500);
+      }
+    }
+  } finally {
+    await postPage.close().catch(() => {});
+  }
+  if (records.length === 1) throw new Error("No posts found on the profile grid");
+  return records;
+}
 
 export const instagram = defineConnector({
   id: "instagram",
@@ -38,6 +152,7 @@ export const instagram = defineConnector({
 5. Navigate to the next post's /p/<id>/ URL. Don't go back through the profile, and don't reopen a post you've already recorded.
 ${RECORD_GUIDE}`,
       output: analyticsOutput,
+      run: (ctx) => instagramRun(ctx),
       allowTypeInto: [],
     },
   },
