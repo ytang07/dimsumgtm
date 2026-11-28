@@ -1,22 +1,30 @@
 import Fastify, { type FastifyInstance } from "fastify";
 import type { Config, Secrets } from "./config";
+import type { Connector } from "./connectors/define";
 import type { Db } from "./db/client";
+import type { RunManager } from "./runs/manager";
+import type { BrowserRuntime } from "./runtime/browser";
+import { connectorRoutes } from "./routes/connectors";
 import { healthRoutes } from "./routes/health";
 import { modelRoutes } from "./routes/models";
+import { runRoutes } from "./routes/runs";
 
 // Each part is optional so tests can build the app with only what they need.
 export interface AppDeps {
   config: Config;
   db: Db;
   secrets: Secrets;
+  runs: RunManager;
+  browser: BrowserRuntime;
+  connectors: Connector[];
 }
 
 export async function buildApp(deps: Partial<AppDeps>): Promise<FastifyInstance> {
   const app = Fastify({ logger: false });
   await app.register(healthRoutes);
-  if (deps.db && deps.secrets) {
-    const { db, secrets } = deps;
-    await app.register(async (a) => modelRoutes(a, { db, secrets }));
-  }
+  const { db, secrets, runs, browser, connectors, config } = deps;
+  if (db && secrets) await app.register(async (a) => modelRoutes(a, { db, secrets }));
+  if (db && runs) await app.register(async (a) => runRoutes(a, { db, runs, config }));
+  if (db && browser && connectors) await app.register(async (a) => connectorRoutes(a, { db, browser, connectors }));
   return app;
 }
