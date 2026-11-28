@@ -139,6 +139,11 @@ async function collectAccount(
     }
     const saved = saveRecords(deps.db, { runId: ctx.runId, accountId: acc.id, records, capturedAt: now });
     w.step({ kind: "log", payload: `Saved ${saved.posts} posts (${saved.newPostIds.length} new) and ${saved.snapshots} snapshots.` });
+    // An account always has recent posts to record or refresh; none means the run didn't really work.
+    if (status === "done" && saved.posts === 0 && !terms.length) {
+      status = "failed";
+      error = "No posts were recorded. Open the step log to see why.";
+    }
     w.end(status, error, usage);
     return saved.newPostIds;
   } catch (err) {

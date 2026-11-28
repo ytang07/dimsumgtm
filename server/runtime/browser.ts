@@ -19,6 +19,8 @@ export function createChromeRuntime(profileDir: string, opts: { headless?: boole
       args: ["--disable-blink-features=AutomationControlled"],
       ignoreDefaultArgs: ["--enable-automation"],
     });
+    // tsx compiles with keepNames, so functions passed to page.evaluate call __name(); give every page a no-op one.
+    await ctx.addInitScript("globalThis.__name ??= (fn) => fn;");
     ctx.on("close", () => {
       context = null;
     });

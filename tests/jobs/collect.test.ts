@@ -170,4 +170,18 @@ describe("collect job", () => {
     const { lastSuccessfulCollect } = await import("../../server/collect/store");
     expect(lastSuccessfulCollect(db, acc)).toBeNull();
   });
+
+  it("a run that records no posts fails, so the next run goes back again", async () => {
+    const { db, runs, deps } = setup({
+      connectors: [testConnector()],
+      agent: async () => ({ status: "done", records: [{ type: "account", sourceUrl: "http://127.0.0.1/a", followers: "240" }], usage: { inputTokens: 1, outputTokens: 1 } }),
+    });
+    const acc = addAccount(db, "test", "me");
+    const id = startCollect(deps, { modelId: 1 });
+    await runs.waitFor(id);
+    expect(workerStatuses(db, id)[0]).toMatchObject({ status: "failed", error: expect.stringMatching(/No posts were recorded/) });
+    expect((db.prepare("select count(*) n from account_snapshots").get() as any).n).toBe(1);
+    const { lastSuccessfulCollect } = await import("../../server/collect/store");
+    expect(lastSuccessfulCollect(db, acc)).toBeNull();
+  });
 });
