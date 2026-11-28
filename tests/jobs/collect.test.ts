@@ -1,0 +1,123 @@
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { startCollect, type CollectDeps } from "../../server/jobs/collect";
+import { DEFAULT_SETTINGS } from "../../server/config";
+import type { AgentResult, RunAgentOpts } from "../../server/engine/loop";
+import { createRunManager } from "../../server/runs/manager";
+import { testConnector } from "../helpers/connector";
+import { addAccount, tempDb } from "../helpers/db";
+import { fakeRuntime } from "../helpers/fake-runtime";
+import { scriptedProvider } from "../helpers/scripted-provider";
+
+const postItem = (id: string) => ({ type: "post", sourceUrl: "http://127.0.0.1/a", url: `http://127.0.0.1/p/${id}`, externalId: id, format: "text", text: `post ${id}`, likes: "5" });
+
+function setup(opts: { connectors: ReturnType<typeof testConnector>[]; agent?: (o: RunAgentOpts) => Promise<AgentResult> }) {
+  const db = tempDb();
+  const runs = createRunManager(db);
+  const agentCalls: RunAgentOpts[] = [];
+  const tagged: number[][] = [];
+  const deps: CollectDeps = {
+    db,
+    runs,
+    browser: fakeRuntime(),
+    connectors: opts.connectors,
+    providerFor: () => scriptedProvider(["unused"]),
+    artifactsDir: mkdtempSync(join(tmpdir(), "ah-art-")),
+    settings: () => DEFAULT_SETTINGS,
+    tagNewPosts: async (_db, _p, ids) => {
+      tagged.push(ids);
+      return { tagged: ids.length, untagged: 0, suggested: [] };
+    },
+    runAgent: async (o) => {
+      agentCalls.push(o);
+      return opts.agent ? opts.agent(o) : { status: "done", records: [postItem("a1")], usage: { inputTokens: 5, outputTokens: 1 } };
+    },
+  };
+  return { db, runs, deps, agentCalls, tagged };
+}
+
+const workerStatuses = (db: any, id: number) => db.prepare("select label, status, error from run_workers where run_id = ? order by id").all(id);
+
+describe("collect job", () => {
+  it("a signed-out account doesn't stop the others", async () => {
+    const out = testConnector({ id: "out", name: "Out", auth: { loginUrl: "http://127.0.0.1/login", checkSignedIn: async () => ({ signedIn: false }) } });
+    const ok = testConnector({ id: "ok", name: "Ok" });
+    const { db, runs, deps } = setup({ connectors: [out, ok] });
+    addAccount(db, "out", "o");
+    addAccount(db, "ok", "k");
+    const id = startCollect(deps, { modelId: 1 });
+    await runs.waitFor(id);
+    const ws = workerStatuses(db, id);
+    expect(ws.find((w: any) => w.label.startsWith("Out")).status).toBe("signed_out");
+    expect(ws.find((w: any) => w.label.startsWith("Ok")).status).toBe("done");
+    expect((db.prepare("select count(*) n from posts").get() as any).n).toBe(1);
+  });
+
+  it("falls back to the agent when run() returns invalid data, saving nothing from run()", async () => {
+    const c = testConnector();
+    c.capabilities["analytics.read"].run = async () => [{ type: "post", sourceUrl: "http://127.0.0.1/a", url: "nope" }];
+    const { db, runs, deps, agentCalls } = setup({ connectors: [c] });
+    addAccount(db, "test", "me");
+    const id = startCollect(deps, { modelId: 1 });
+    await runs.waitFor(id);
+    expect(agentCalls).toHaveLength(1);
+    const logs = db.prepare("select payload from run_steps where kind = 'log'").all() as any[];
+    expect(logs.some((l) => l.payload.includes("didn't match"))).toBe(true);
+    expect((db.prepare("select external_id from posts").all() as any[]).map((p) => p.external_id)).toEqual(["a1"]);
+  });
+
+  it("uses run() output when it's valid and skips the agent", async () => {
+    const c = testConnector();
+    c.capabilities["analytics.read"].run = async () => [postItem("d1")];
+    const { db, runs, deps, agentCalls } = setup({ connectors: [c] });
+    addAccount(db, "test", "me");
+    await runs.waitFor(startCollect(deps, { modelId: 1 }));
+    expect(agentCalls).toHaveLength(0);
+    expect((db.prepare("select external_id from posts").get() as any).external_id).toBe("d1");
+  });
+
+  it("fails the worker when both run() and the agent fail", async () => {
+    const c = testConnector();
+    c.capabilities["analytics.read"].run = async () => {
+      throw new Error("selector gone");
+    };
+    const { db, runs, deps } = setup({ connectors: [c], agent: async () => ({ status: "failed", records: [], error: "step limit (40) reached", usage: { inputTokens: 1, outputTokens: 1 } }) });
+    addAccount(db, "test", "me");
+    const id = startCollect(deps, { modelId: 1 });
+    await runs.waitFor(id);
+    expect(workerStatuses(db, id)[0]).toMatchObject({ status: "failed", error: "step limit (40) reached" });
+  });
+
+  it("paces backfill at 2x and tags exactly the new posts", async () => {
+    const { db, runs, deps, agentCalls, tagged } = setup({ connectors: [testConnector()] });
+    addAccount(db, "test", "me");
+    await runs.waitFor(startCollect(deps, { modelId: 1 }));
+    expect(agentCalls[0].paceFactor).toBe(2);
+    const ids = (db.prepare("select id from posts").all() as any[]).map((p) => p.id);
+    expect(tagged).toEqual([ids]);
+  });
+
+  it("fails desktop-mode workers with a clear message", async () => {
+    const { db, runs, deps } = setup({ connectors: [testConnector()] });
+    addAccount(db, "test", "me");
+    db.prepare("insert into connector_settings (connector_id, mode) values ('test', 'desktop')").run();
+    const id = startCollect(deps, { modelId: 1 });
+    await runs.waitFor(id);
+    expect(workerStatuses(db, id)[0]).toMatchObject({ status: "failed", error: "Desktop mode is not available yet" });
+  });
+
+  it("skips excluded accounts and disabled connectors", async () => {
+    const off = testConnector({ id: "off", name: "Off" });
+    const { db, runs, deps } = setup({ connectors: [testConnector(), off] });
+    const a = addAccount(db, "test", "me");
+    addAccount(db, "test", "page");
+    addAccount(db, "off", "x");
+    db.prepare("update accounts set included = 0 where id != ? and platform = 'test'").run(a);
+    db.prepare("insert into connector_settings (connector_id, mode, enabled) values ('off', 'browser', 0)").run();
+    const id = startCollect(deps, { modelId: 1 });
+    await runs.waitFor(id);
+    expect(workerStatuses(db, id).filter((w: any) => w.label !== "Topics")).toHaveLength(1);
+  });
+});
