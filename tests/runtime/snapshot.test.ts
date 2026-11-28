@@ -35,4 +35,22 @@ describe("snapshot", () => {
     expect(snap.text.length).toBeLessThanOrEqual(40_100);
     expect(snap.text).toContain("[snapshot truncated]");
   });
+
+  it("reads only the open dialog when a post is shown over the page", async () => {
+    const page = await browser.newPage();
+    await page.setContent(`<main>${Array.from({ length: 50 }, (_, i) => `<a href="/p/${i}/">post ${i}</a>`).join("")}</main>
+      <div role="dialog" aria-modal="true"><span>142 views</span><button>View insights</button></div>`);
+    const snap = await snapshot(page);
+    expect(snap.text).toContain("dialog open");
+    expect(snap.text).toContain('text "142 views"');
+    expect(snap.text).not.toContain("post 3");
+  });
+
+  it("shows the exact date behind relative times", async () => {
+    const page = await browser.newPage();
+    await page.setContent(`<a href="/p/1/"><time datetime="2026-11-28T09:00:00.000Z">3 hours ago</time></a>`);
+    const snap = await snapshot(page);
+    expect(snap.text).toContain("3 hours ago (2026-11-28T09:00:00.000Z)");
+  });
 });
+

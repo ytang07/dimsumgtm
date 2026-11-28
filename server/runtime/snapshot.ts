@@ -52,7 +52,15 @@ function collect(): { lines: string[]; refs: [string, { role: string; name: stri
     return "";
   };
 
-  const nameOf = (el: Element): string => {
+  // Relative times ("3 hours ago") carry the exact date in <time datetime>; show both.
+  const withTime = (el: Element, s: string) => {
+    const dt = el.tagName === "TIME" ? el.getAttribute("datetime") : el.querySelector("time[datetime]")?.getAttribute("datetime");
+    return dt && s && !s.includes(dt) ? `${s} (${dt})` : s;
+  };
+
+  const nameOf = (el: Element): string => withTime(el, rawName(el));
+
+  const rawName = (el: Element): string => {
     const label = el.getAttribute("aria-label");
     if (label) return clean(label);
     const by = el.getAttribute("aria-labelledby");
@@ -96,14 +104,22 @@ function collect(): { lines: string[]; refs: [string, { role: string; name: stri
       return;
     }
     if (!hasBlockChild(el)) {
-      const text = clean((el as HTMLElement).innerText ?? "");
+      const text = withTime(el, clean((el as HTMLElement).innerText ?? ""));
       if (text) lines.push(`${pad}text ${quote(text)}`);
       return;
     }
     for (const child of Array.from(el.children)) walk(child, depth + 1);
   };
 
-  walk(document.body, 0);
+  // When a dialog (e.g. a post opened over a profile) is showing, the page behind it is noise.
+  const dialogs = Array.from(document.querySelectorAll('[role="dialog"], dialog[open]')).filter(visible);
+  const top = dialogs.at(-1);
+  if (top) {
+    lines.push("dialog open (only its content is shown; close it or navigate to see the page)");
+    walk(top, 0);
+  } else {
+    walk(document.body, 0);
+  }
   return { lines, refs };
 }
 

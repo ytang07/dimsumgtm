@@ -115,4 +115,20 @@ describe("runAgent", () => {
     const { result } = await run([[call("navigate", { url: `${server.base}/login` })], [call("report_signed_out", { reason: "login form" })]]);
     expect(result.status).toBe("signed_out");
   });
+
+  it("warns when the same page is read again and again without recording", async () => {
+    const { provider } = await run([
+      [call("navigate", { url: `${server.base}/analytics` })],
+      [call("read_page")],
+      [call("read_page")],
+      [call("read_page")],
+      [call("finish", { summary: "done" })],
+    ]);
+    const last = provider.requests[4].messages.at(-1)!;
+    const txt = last.role === "tool" ? (last.results[0].content[0] as any).text : "";
+    expect(txt).toMatch(/read this page 3 times without recording/);
+    const first = provider.requests[2].messages.at(-1)!;
+    expect(first.role === "tool" && (first.results[0].content[0] as any).text).not.toMatch(/without recording/);
+  });
 });
+

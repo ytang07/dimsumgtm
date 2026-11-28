@@ -30,11 +30,12 @@ export const instagram = defineConnector({
     "analytics.read": {
       access: "read",
       startUrls: (a) => (a.handle === "me" ? ["https://www.instagram.com/"] : [`https://www.instagram.com/${a.handle.replace(/^@/, "")}/`]),
-      playbook: `This is a creator account, so insights are available. If you start on the home page, open your own profile from the Profile link in the navigation first.
-1. On the profile page, read the follower count and record the account item. If a "Professional dashboard" link is shown, open it and add any account totals it shows for the last 30 days (reach, profile visits) with windowDays 30.
-2. Open posts from the profile grid one at a time (links to /p/<id>/ or /reel/<id>/). The externalId is the <id> in the URL.
-3. On each post, read the caption, date, likes and comments. Click "View insights" if it's there and read reach/views, shares and saves. Reels are format "reel"; multi-image posts are "carousel".
-4. Go back to the profile and continue with the next post. Scroll the grid to load older posts.
+      playbook: `This is a creator account, so every post has an insights page. If you start on the home page, open your own profile from the Profile link in the navigation first.
+1. On the profile page, record the account item with the follower count.
+2. Note the post links in the profile grid (/p/<id>/ or /<handle>/reel/<id>/). The <id> is the post's externalId. Scroll the grid to load older posts when you need them.
+3. For each post, newest first: navigate straight to https://www.instagram.com/p/<id>/ (works for reels too). Read the caption, the date (read_page shows the exact date in brackets next to "3 hours ago"), likes and comments.
+4. Click "View insights". The insights page lists Views, Likes, Comments, Saves and Shares. Record this post right away, with sourceUrl set to the insights page, url https://www.instagram.com/p/<id>/, externalId <id>, publishedAt from step 3, text, and format ("reel" for reels, "carousel" for multi-image posts, otherwise "image").
+5. Navigate to the next post's /p/<id>/ URL. Don't go back through the profile, and don't reopen a post you've already recorded.
 ${RECORD_GUIDE}`,
       output: analyticsOutput,
       allowTypeInto: [],

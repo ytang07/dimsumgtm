@@ -62,6 +62,7 @@ export interface ToolEnv {
   artifactsDir: string;
   paceFactor: number;
   minDelayMs: number;
+  readCounts?: Map<string, number>;
 }
 
 const text = (t: string, isError = false): ToolOutcome => ({ kind: "result", content: [{ type: "text", text: t }], isError });
@@ -114,7 +115,12 @@ export async function executeTool(name: string, args: any, env: ToolEnv): Promis
       env.refs.clear();
       for (const [k, v] of snap.refs) env.refs.set(k, v);
       markVisited(env);
-      return text(snap.text);
+      const key = normalizeUrl(page.url());
+      env.readCounts ??= new Map();
+      const n = (env.readCounts.get(key) ?? 0) + 1;
+      env.readCounts.set(key, n);
+      const nudge = n >= 3 ? `\n\nNote: you've read this page ${n} times without recording. Record what it shows now (leave out counts that aren't shown), or move on to the next post.` : "";
+      return text(snap.text + nudge);
     }
     case "click": {
       const info = env.refs.get(String(args?.ref));
@@ -185,6 +191,7 @@ export async function executeTool(name: string, args: any, env: ToolEnv): Promis
         }
         env.records.push(parsed.data);
         saved++;
+        env.readCounts?.clear();
       });
       const msg = `Saved ${saved} of ${items.length}.` + (errors.length ? `\nRejected:\n${errors.join("\n")}` : "");
       return text(msg, errors.length > 0 && saved === 0);
