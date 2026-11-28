@@ -52,11 +52,13 @@ export async function instagramRun(ctx: CapabilityCtx, base = "https://www.insta
   const records: unknown[] = [{ type: "account", sourceUrl: page.url(), ...(followers && { followers }) }];
 
   const postPage = await page.context().newPage();
+  let incomplete: string | undefined;
   try {
     const done = new Set<string>();
     let old = 0;
     let stalled = 0;
     while (old < OLD_IN_A_ROW && done.size < MAX_POSTS && stalled < 2) {
+     try {
       const next = (await gridLinks(page)).filter((l) => !done.has(l.id));
       if (!next.length) {
         await page.mouse.wheel(0, 4000);
@@ -107,12 +109,18 @@ export async function instagramRun(ctx: CapabilityCtx, base = "https://www.insta
         await page.mouse.wheel(0, 4000);
         await page.waitForTimeout(1500);
       }
+     } catch (err) {
+        // Keep what was read; the caller marks the run incomplete so the next one covers the rest.
+        const msg = (err as Error).message;
+        incomplete = /closed/i.test(msg) ? "The agent's Chrome window was closed during the run" : `Stopped partway: ${msg.split("\n")[0]}`;
+        break;
+      }
     }
   } finally {
     await postPage.close().catch(() => {});
   }
-  if (records.length === 1) throw new Error("No posts found on the profile grid");
-  return records;
+  if (records.length === 1) throw new Error(incomplete ?? "No posts found on the profile grid");
+  return incomplete ? Object.assign(records, { incomplete }) : records;
 }
 
 export const instagram = defineConnector({

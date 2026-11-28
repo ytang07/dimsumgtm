@@ -91,6 +91,7 @@ async function collectAccount(
     });
 
     let records: AnalyticsRecord[] | null = null;
+    let cutOff: string | undefined;
     if (cap.run) {
       try {
         const raw = await cap.run({ page, account, since: win.since, refreshSince: win.refreshSince, pace: () => humanDelay(1500, 5000, win.backfill ? 2 : 1) });
@@ -102,16 +103,25 @@ async function collectAccount(
         } else {
           records = parsed.map((p) => (p as { data: AnalyticsRecord }).data);
           w.step({ kind: "log", payload: `Built-in extraction read ${records.length} records.` });
+          if (typeof (raw as { incomplete?: unknown }).incomplete === "string") cutOff = (raw as unknown as { incomplete: string }).incomplete;
         }
       } catch (err) {
-        w.step({ kind: "log", payload: `Built-in extraction failed (${(err as Error).message}). Handing over to the agent.` });
+        if (page.isClosed?.()) cutOff = "The agent's Chrome window was closed during the run";
+        else w.step({ kind: "log", payload: `Built-in extraction failed (${(err as Error).message}). Handing over to the agent.` });
       }
     }
 
     let status: AgentResult["status"] = "done";
     let error: string | undefined;
+    if (cutOff) {
+      // Keep what was read, but don't count the run as complete, so the next one covers the rest.
+      w.step({ kind: "log", payload: `${cutOff}. Keeping what was read so far.` });
+      records ??= [];
+      status = "failed";
+      error = cutOff;
+    }
     let usage;
-    if (!records) {
+    if (!records && !cutOff) {
       const result = await (deps.runAgent ?? realRunAgent)({
         provider,
         page,
@@ -130,6 +140,7 @@ async function collectAccount(
       usage = result.usage;
       if (status === "signed_out") saveConnectorState(deps.db, c, { status: "signed_out", checkedAt: Date.now() });
     }
+    records ??= [];
 
     if (terms.length) {
       const before = records.length;

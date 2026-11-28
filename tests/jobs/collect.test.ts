@@ -184,4 +184,19 @@ describe("collect job", () => {
     const { lastSuccessfulCollect } = await import("../../server/collect/store");
     expect(lastSuccessfulCollect(db, acc)).toBeNull();
   });
+
+  it("saves a cut-off built-in read but doesn't count it as a full run", async () => {
+    const c = testConnector();
+    c.capabilities["analytics.read"].run = async () => Object.assign([postItem("p1")], { incomplete: "The Chrome window was closed" });
+    const { db, runs, deps, agentCalls } = setup({ connectors: [c] });
+    const acc = addAccount(db, "test", "me");
+    const id = startCollect(deps, { modelId: 1 });
+    await runs.waitFor(id);
+    expect(workerStatuses(db, id)[0]).toMatchObject({ status: "failed", error: expect.stringMatching(/closed/) });
+    expect((db.prepare("select count(*) n from posts").get() as any).n).toBe(1);
+    expect(agentCalls).toHaveLength(0);
+    const { lastSuccessfulCollect } = await import("../../server/collect/store");
+    expect(lastSuccessfulCollect(db, acc)).toBeNull();
+  });
 });
+

@@ -73,4 +73,25 @@ describe("instagramRun", () => {
     expect(postsOut[1]).toMatchObject({ format: "image", sourceUrl: `${base}/insights/media/B2/` });
     expect(visits).not.toContain("/p/F6/");
   });
+
+  it("keeps what it read when the window closes partway, and says so", async () => {
+    const ctxB = await browser.newContext();
+    const page = await ctxB.newPage();
+    let calls = 0;
+    const out: any = await instagramRun(
+      {
+        page,
+        account: { externalId: "oss4", handle: "oss4", kind: "creator" },
+        since: new Date("2026-08-30"),
+        refreshSince: new Date("2026-08-30"),
+        pace: async () => {
+          if (++calls === 2) await ctxB.close();
+        },
+      },
+      base,
+    );
+    expect(out.filter((r: any) => r.type === "post").map((r: any) => r.externalId)).toEqual(["A1"]);
+    expect(out.incomplete).toMatch(/closed/i);
+  });
 });
+
