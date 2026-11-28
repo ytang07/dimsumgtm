@@ -29,8 +29,8 @@ export const instagram = defineConnector({
   capabilities: {
     "analytics.read": {
       access: "read",
-      startUrls: (a) => [`https://www.instagram.com/${a.handle.replace(/^@/, "")}/`],
-      playbook: `This is a creator account, so insights are available.
+      startUrls: (a) => (a.handle === "me" ? ["https://www.instagram.com/"] : [`https://www.instagram.com/${a.handle.replace(/^@/, "")}/`]),
+      playbook: `This is a creator account, so insights are available. If you start on the home page, open your own profile from the Profile link in the navigation first.
 1. On the profile page, read the follower count and record the account item. If a "Professional dashboard" link is shown, open it and add any account totals it shows for the last 30 days (reach, profile visits) with windowDays 30.
 2. Open posts from the profile grid one at a time (links to /p/<id>/ or /reel/<id>/). The externalId is the <id> in the URL.
 3. On each post, read the caption, date, likes and comments. Click "View insights" if it's there and read reach/views, shares and saves. Reels are format "reel"; multi-image posts are "carousel".

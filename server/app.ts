@@ -30,6 +30,22 @@ export interface AppDeps {
 
 export async function buildApp(deps: Partial<AppDeps>): Promise<FastifyInstance> {
   const app = Fastify({ logger: false });
+  // The API is for this Mac only: refuse other sites' pages (Origin) and DNS-rebinding hosts (Host).
+  const LOCAL = new Set(["127.0.0.1", "localhost", "[::1]", "::1"]);
+  const hostOf = (v: string) => {
+    try {
+      return new URL(v.includes("://") ? v : `http://${v}`).hostname;
+    } catch {
+      return "";
+    }
+  };
+  app.addHook("onRequest", async (req, reply) => {
+    const host = req.headers.host;
+    const origin = req.headers.origin;
+    if ((host && !LOCAL.has(hostOf(host))) || (origin && origin !== "null" && !LOCAL.has(hostOf(origin))) || origin === "null") {
+      return reply.code(403).send({ error: "Agent Hub only accepts requests from this computer" });
+    }
+  });
   await app.register(healthRoutes);
   const { db, secrets, runs, browser, connectors, config } = deps;
   const providerFor = deps.providerFor ?? (db && secrets ? makeProviderFor(db, secrets) : undefined);

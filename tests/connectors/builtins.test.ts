@@ -43,3 +43,13 @@ describe("built-in connectors", () => {
     expect(x.capabilities["analytics.read"].playbook).toMatch(/impressions (are|is) not available/i);
   });
 });
+
+describe("unknown handle", () => {
+  it("never builds a profile URL for the placeholder handle", () => {
+    for (const id of ["instagram", "x"]) {
+      const c = builtinConnectors.find((k) => k.id === id)!;
+      const urls = c.capabilities["analytics.read"].startUrls({ externalId: "me", handle: "me", kind: "personal" });
+      expect(urls.join(" ")).not.toMatch(/\/me\/?$/);
+    }
+  });
+});

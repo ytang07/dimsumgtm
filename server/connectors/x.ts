@@ -25,8 +25,8 @@ export const x = defineConnector({
   capabilities: {
     "analytics.read": {
       access: "read",
-      startUrls: (a) => [`https://x.com/${a.handle.replace(/^@/, "")}`],
-      playbook: `This is a regular X account with no analytics dashboard, so reach and impressions are not available. Don't look for them and don't set them.
+      startUrls: (a) => (a.handle === "me" ? ["https://x.com/home"] : [`https://x.com/${a.handle.replace(/^@/, "")}`]),
+      playbook: `This is a regular X account with no analytics dashboard, so reach and impressions are not available. Don't look for them and don't set them. If you start on the home timeline, open your own profile from the Profile link first.
 1. On the profile page, read the follower count (the "Followers" link in the header) and record the account item with followers only.
 2. The profile timeline lists posts. Each post shows its counts as replies, reposts, likes, bookmarks and views (often in the post's aria label, e.g. "12 replies, 3 reposts, 40 likes, 2 bookmarks, 1,234 views"). Map them as: replies → comments, reposts → shares, likes → likes, bookmarks → saves, views → views.
 3. Record only the account's own posts, skipping reposts of other people's posts. The externalId is the number in the post's /status/<id> URL. Text-only posts are format "text"; posts with images or video are "image" or "video".
