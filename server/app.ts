@@ -3,7 +3,6 @@ import type { Config, Secrets } from "./config";
 import type { Connector } from "./connectors/define";
 import type { Db } from "./db/client";
 import type { RunManager } from "./runs/manager";
-import type { BrowserRuntime } from "./runtime/browser";
 import type { BrowserPool } from "./runtime/pool";
 import { connectorRoutes } from "./routes/connectors";
 import { healthRoutes } from "./routes/health";
@@ -26,7 +25,6 @@ export interface AppDeps {
   db: Db;
   secrets: Secrets;
   runs: RunManager;
-  browser: BrowserRuntime;
   browsers: BrowserPool;
   // Defaults to config.home; profiles live under it.
   home: string;
@@ -54,7 +52,8 @@ export async function buildApp(deps: Partial<AppDeps>): Promise<FastifyInstance>
     }
   });
   await app.register(healthRoutes);
-  const { db, secrets, runs, browser, connectors, config } = deps;
+  const { db, secrets, runs, browsers, connectors, config } = deps;
+  const home = deps.home ?? config?.home;
   const providerFor = deps.providerFor ?? (db && secrets ? makeProviderFor(db, secrets) : undefined);
   if (db && secrets) await app.register(async (a) => modelRoutes(a, { db, secrets }));
   if (db) await app.register(async (a) => topicRoutes(a, { db, providerFor }));
@@ -63,12 +62,10 @@ export async function buildApp(deps: Partial<AppDeps>): Promise<FastifyInstance>
   if (db) await app.register(async (a) => draftRoutes(a, { db, postNow: deps.postNow, artifactsDir: config?.artifactsDir }));
   if (db && runs) await app.register(async (a) => runRoutes(a, { db, runs, config }));
   if (db && runs && providerFor) await app.register(async (a) => reportRoutes(a, { db, runs, providerFor }));
-  if (db && runs && providerFor && browser && connectors) {
-    const collectDeps = { db, runs, browser, connectors, providerFor, artifactsDir: config?.artifactsDir ?? tmpdir(), settings: () => getSettings(db), tagNewPosts };
+  if (db && runs && providerFor && browsers && home && connectors) {
+    const collectDeps = { db, runs, browsers, home, connectors, providerFor, artifactsDir: config?.artifactsDir ?? tmpdir(), settings: () => getSettings(db), tagNewPosts };
     await app.register(async (a) => jobRoutes(a, collectDeps));
   }
-  const { browsers } = deps;
-  const home = deps.home ?? config?.home;
   if (db && browsers && home && connectors) await app.register(async (a) => connectorRoutes(a, { db, browsers, home, connectors }));
   return app;
 }

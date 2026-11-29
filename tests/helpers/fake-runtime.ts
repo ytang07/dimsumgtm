@@ -25,3 +25,31 @@ export function fakeRuntime(): BrowserRuntime & { pages: number; closed: number 
     },
   } as any;
 }
+
+// One fake runtime per profile directory; pages carry `__dir` so fake connectors can answer per login.
+export function fakePool(opts: { onNewPage?: (dir: string) => Promise<void> | void } = {}) {
+  const dirs: string[] = [];
+  const runtimes = new Map<string, ReturnType<typeof fakeRuntime>>();
+  const pool = {
+    dirs,
+    for(dir: string) {
+      let r = runtimes.get(dir);
+      if (!r) {
+        r = fakeRuntime();
+        runtimes.set(dir, r);
+      }
+      const inner = r;
+      return {
+        ...inner,
+        newPage: async () => {
+          dirs.push(dir);
+          await opts.onNewPage?.(dir);
+          return Object.assign(await inner.newPage(), { __dir: dir });
+        },
+      } as BrowserRuntime;
+    },
+    release: async () => {},
+    closeAll: async () => {},
+  };
+  return pool;
+}

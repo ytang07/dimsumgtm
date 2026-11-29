@@ -8,12 +8,12 @@ import type { AgentResult, RunAgentOpts } from "../../server/engine/loop";
 import { createRunManager } from "../../server/runs/manager";
 import { testConnector } from "../helpers/connector";
 import { addAccount, addLogin, tempDb } from "../helpers/db";
-import { fakeRuntime } from "../helpers/fake-runtime";
+import { fakePool } from "../helpers/fake-runtime";
 import { scriptedProvider } from "../helpers/scripted-provider";
 
 const postItem = (id: string) => ({ type: "post", sourceUrl: "http://127.0.0.1/a", url: `http://127.0.0.1/p/${id}`, externalId: id, format: "text", text: `post ${id}`, likes: "5" });
 
-function setup(opts: { connectors: ReturnType<typeof testConnector>[]; agent?: (o: RunAgentOpts) => Promise<AgentResult> }) {
+function setup(opts: { connectors: ReturnType<typeof testConnector>[]; agent?: (o: RunAgentOpts) => Promise<AgentResult>; pool?: ReturnType<typeof fakePool> }) {
   const db = tempDb();
   const runs = createRunManager(db);
   const agentCalls: RunAgentOpts[] = [];
@@ -21,7 +21,8 @@ function setup(opts: { connectors: ReturnType<typeof testConnector>[]; agent?: (
   const deps: CollectDeps = {
     db,
     runs,
-    browser: fakeRuntime(),
+    browsers: opts.pool ?? fakePool(),
+    home: "/ah",
     connectors: opts.connectors,
     providerFor: () => scriptedProvider(["unused"]),
     artifactsDir: mkdtempSync(join(tmpdir(), "ah-art-")),
@@ -39,12 +40,57 @@ function setup(opts: { connectors: ReturnType<typeof testConnector>[]; agent?: (
     db.prepare("insert into connector_settings (connector_id, mode, status) values (?, ?, 'signed_in')").run(c.id, c.defaultMode);
     addLogin(db, c.id);
   }
-  return { db, runs, deps, agentCalls, tagged };
+  return { db, runs, deps, agentCalls, tagged, pool: deps.browsers as ReturnType<typeof fakePool> };
 }
 
 const workerStatuses = (db: any, id: number) => db.prepare("select label, status, error from run_workers where run_id = ? order by id").all(id);
 
 describe("collect job", () => {
+  it("two logins on one site run in two profiles at once", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const waiting: string[] = [];
+    const pool = fakePool({
+      onNewPage: async (dir) => {
+        waiting.push(dir);
+        if (waiting.length === 2) release();
+        await gate;
+      },
+    });
+    const { db, runs, deps } = setup({ connectors: [testConnector()], pool });
+    const second = addLogin(db, "test");
+    addAccount(db, "test", "one");
+    addAccount(db, "test", "two", "personal", second);
+    const id = startCollect(deps, { modelId: 1 });
+    await runs.waitFor(id);
+    expect(new Set(waiting)).toEqual(new Set(["/ah/profiles/test-1", `/ah/profiles/test-${second}`]));
+    expect(workerStatuses(db, id).filter((w: any) => w.label !== "Topics").map((w: any) => w.status)).toEqual(["done", "done"]);
+  });
+
+  it("a signed-out login doesn't stop the other", async () => {
+    const c = testConnector({ auth: { loginUrl: "http://127.0.0.1/login", checkSignedIn: async (page: any) => ({ signedIn: !page.__dir.endsWith("-2") }) } });
+    const { db, runs, deps } = setup({ connectors: [c] });
+    const second = addLogin(db, "test");
+    expect(second).toBe(2);
+    addAccount(db, "test", "one");
+    addAccount(db, "test", "two", "personal", second);
+    const id = startCollect(deps, { modelId: 1 });
+    await runs.waitFor(id);
+    expect(workerStatuses(db, id).filter((w: any) => w.label !== "Topics").map((w: any) => w.status)).toEqual(["done", "signed_out"]);
+    expect((db.prepare("select status from logins order by id").all() as any[]).map((l) => l.status)).toEqual(["signed_in", "signed_out"]);
+  });
+
+  it("skips accounts with no login or a signed-out login", async () => {
+    const { db, runs, deps, pool } = setup({ connectors: [testConnector()] });
+    const out = addLogin(db, "test", "signed_out");
+    addAccount(db, "test", "orphan", "personal", null);
+    addAccount(db, "test", "out", "personal", out);
+    const id = startCollect(deps, { modelId: 1 });
+    await runs.waitFor(id);
+    expect((db.prepare("select error from runs where id = ?").get(id) as any).error).toMatch(/No signed-in accounts/);
+    expect(pool.dirs).toEqual([]);
+  });
+
   it("a signed-out account doesn't stop the others", async () => {
     const out = testConnector({ id: "out", name: "Out", auth: { loginUrl: "http://127.0.0.1/login", checkSignedIn: async () => ({ signedIn: false }) } });
     const ok = testConnector({ id: "ok", name: "Ok" });

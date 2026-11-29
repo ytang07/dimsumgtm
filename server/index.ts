@@ -36,7 +36,6 @@ const app = await buildApp({
   db,
   secrets,
   runs,
-  browser,
   browsers,
   connectors: builtinConnectors,
   providerFor,
@@ -53,7 +52,7 @@ setInterval(() => {
   try {
     const modelId = defaultModelId(db);
     if (modelId && !runningCollect(db) && weeklyCollectDue(db)) {
-      startCollect({ db, runs, browser, connectors: builtinConnectors, providerFor, artifactsDir: config.artifactsDir, settings: () => getSettings(db), tagNewPosts }, { modelId });
+      startCollect({ db, runs, browsers, home: config.home, connectors: builtinConnectors, providerFor, artifactsDir: config.artifactsDir, settings: () => getSettings(db), tagNewPosts }, { modelId });
     }
   } catch (err) {
     console.error("weekly collect failed to start:", (err as Error).message);

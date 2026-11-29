@@ -5,15 +5,16 @@ import { collectWindow } from "../collect/window";
 import type { Settings } from "../config";
 import { AnalyticsRecord } from "../connectors/analytics";
 import type { Connector, DiscoveredAccount } from "../connectors/define";
-import { accountsFor, connectorState, saveConnectorState, type AccountRow } from "../connectors/state";
+import { accountLogin, setLoginStatus, type Login } from "../connectors/logins";
+import { accountsFor, connectorState, type AccountRow } from "../connectors/state";
 import type { Db } from "../db/client";
 import { runAgent as realRunAgent, type AgentResult, type RunAgentOpts } from "../engine/loop";
 import type { ProviderFor } from "../providers/registry";
 import type { ModelProvider } from "../providers/types";
 import { homeUrlOf } from "../routes/connectors";
 import type { RunCtx, RunManager, WorkerHandle } from "../runs/manager";
-import type { BrowserRuntime } from "../runtime/browser";
 import { humanDelay } from "../runtime/browser";
+import { profilePath, type BrowserPool } from "../runtime/pool";
 import type { tagNewPosts as TagFn } from "../topics/tag";
 
 export const CAPABILITY = "analytics.read";
@@ -21,7 +22,8 @@ export const CAPABILITY = "analytics.read";
 export interface CollectDeps {
   db: Db;
   runs: RunManager;
-  browser: BrowserRuntime;
+  browsers: BrowserPool;
+  home: string;
   connectors: Connector[];
   providerFor: ProviderFor;
   artifactsDir: string;
@@ -58,6 +60,7 @@ async function collectAccount(
   provider: ModelProvider,
   c: Connector,
   acc: AccountRow,
+  login: Login,
   w: WorkerHandle,
   terms: string[],
 ): Promise<number[]> {
@@ -68,12 +71,12 @@ async function collectAccount(
 
   let page: Page | undefined;
   try {
-    page = await deps.browser.newPage();
+    page = await deps.browsers.for(profilePath(deps.home, login)).newPage();
     await page.goto(homeUrlOf(c), { waitUntil: "domcontentloaded", timeout: 30_000 });
     await page.waitForLoadState?.("networkidle", { timeout: 5_000 }).catch(() => {});
     const check = await c.auth.checkSignedIn(page);
     if (!check.signedIn) {
-      saveConnectorState(deps.db, c, { status: "signed_out", checkedAt: Date.now() });
+      setLoginStatus(deps.db, login.id, "signed_out");
       w.step({ kind: "log", payload: `Signed out of ${c.name}. Sign in from the Connectors page.` });
       w.end("signed_out", "signed out");
       return [];
@@ -138,7 +141,7 @@ async function collectAccount(
       status = result.status;
       error = result.error;
       usage = result.usage;
-      if (status === "signed_out") saveConnectorState(deps.db, c, { status: "signed_out", checkedAt: Date.now() });
+      if (status === "signed_out") setLoginStatus(deps.db, login.id, "signed_out");
     }
     records ??= [];
 
@@ -170,20 +173,18 @@ export function startCollect(deps: CollectDeps, { modelId, query }: { modelId: n
   const params = terms.length ? { modelId, query: terms.join(", ") } : { modelId };
   return deps.runs.start("collect", params, modelId, async (ctx) => {
     const provider = deps.providerFor(modelId);
-    // Only sites the Connectors page has confirmed as signed in; others are never opened.
-    const connected = deps.connectors.filter((c) => {
-      const st = connectorState(deps.db, c);
-      return c.kind === "site" && c.capabilities[CAPABILITY] && st.enabled && st.status === "signed_in";
-    });
+    // Only accounts whose login the Connectors page has confirmed as signed in; others are never opened.
+    const connected = deps.connectors.filter((c) => c.kind === "site" && c.capabilities[CAPABILITY] && connectorState(deps.db, c).enabled);
     const jobs = connected.flatMap((c) =>
       accountsFor(deps.db, c.id)
         .filter((a) => a.included)
-        .map((acc) => ({ c, acc })),
+        .map((acc) => ({ c, acc, login: accountLogin(deps.db, acc.id) }))
+        .filter((j): j is typeof j & { login: Login } => j.login?.status === "signed_in"),
     );
     if (!jobs.length) throw new Error("No signed-in accounts to collect. Sign in on the Connectors page and press Check.");
 
     const newIds = (
-      await Promise.all(jobs.map(({ c, acc }) => collectAccount(deps, ctx, provider, c, acc, ctx.worker(`${c.name}: ${acc.handle}`, acc.id), terms)))
+      await Promise.all(jobs.map(({ c, acc, login }) => collectAccount(deps, ctx, provider, c, acc, login, ctx.worker(`${c.name}: ${acc.handle}`, acc.id), terms)))
     ).flat();
 
     if (newIds.length && !ctx.signal.aborted) {
