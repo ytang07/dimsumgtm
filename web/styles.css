@@ -220,3 +220,8 @@ textarea.caption { font-size: 16px; }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
 .steplog li > div { min-width: 0; overflow-wrap: anywhere; }
+
+/* One block per signed-in Chrome profile on the Connectors page. */
+.login { gap: 10px; padding-top: 12px; border-top: 1px solid var(--line-soft); }
+.login .row { flex-wrap: wrap; }
+.login strong { white-space: nowrap; }

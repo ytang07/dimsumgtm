@@ -48,10 +48,11 @@ export function DraftEditor({ id }: { id: number | null }) {
     () =>
       (connectors.data ?? [])
         .filter((c) => SITES.includes(c.id as PostSite))
-        .flatMap((c) => c.accounts.map((a) => ({ ...a, site: c.id as PostSite, signedIn: c.status === "signed_in" }))),
+        .flatMap((c) => c.accounts.map((a) => ({ ...a, site: c.id as PostSite }))),
     [connectors.data],
   );
-  const signedOutSites = (connectors.data ?? []).filter((c) => SITES.includes(c.id as PostSite) && c.status !== "signed_in").map((c) => c.name);
+  const signedOut = accounts.filter((a) => !a.signedIn).map((a) => `${a.handle} (${POST_SITE_NAMES[a.site]})`);
+  const sitesWithout = (connectors.data ?? []).filter((c) => SITES.includes(c.id as PostSite) && !c.accounts.length).map((c) => c.name);
   const siteOf = (accountId: number) => accounts.find((a) => a.id === accountId)?.site;
   const chosenSites = [...new Set(picks.map((p) => siteOf(p.accountId)).filter((s): s is PostSite => !!s))];
   const locked = !!existing.data?.targets.some((t) => ["posting", "posted", "unsure"].includes(t.status));
@@ -191,9 +192,9 @@ export function DraftEditor({ id }: { id: number | null }) {
 
         <section className="panel stack">
           <h2>Accounts and times</h2>
-          {signedOutSites.length > 0 && (
+          {(signedOut.length > 0 || sitesWithout.length > 0) && (
             <p className="faint">
-              Not signed in: {signedOutSites.join(", ")}. <a href="#/connectors">Sign in on Connectors</a>
+              Not signed in: {[...signedOut, ...sitesWithout].join(", ")}. <a href="#/connectors">Sign in on Connectors</a>
             </p>
           )}
           <ul className="account-picks">

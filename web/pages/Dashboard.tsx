@@ -29,7 +29,7 @@ export function Dashboard() {
 
   const noModels = models.data && !models.data.length;
   const accounts = (connectors.data ?? []).flatMap((c) => c.accounts.map((a) => ({ ...a, connector: c })));
-  const collectable = accounts.filter((a) => a.included && a.connector.enabled && a.connector.status === "signed_in");
+  const collectable = accounts.filter((a) => a.included && a.connector.enabled && a.signedIn);
 
   const collect = async () => {
     if (!modelId) return;
@@ -157,7 +157,7 @@ export function Dashboard() {
               <div key={a.id}>
                 <span className="platform">{PLATFORM_NAMES[a.platform] ?? a.platform}</span>
                 <span className="muted">{a.handle}{a.kind === "company_page" ? " (page)" : ""}</span>
-                <Status value={a.included ? a.connector.status : "stopped"} label={a.included ? undefined : "excluded"} />
+                <Status value={a.included ? (a.connector.logins.find((l) => l.id === a.loginId)?.status ?? "signed_out") : "stopped"} label={a.included ? undefined : "excluded"} />
               </div>
             ))}
           </div>

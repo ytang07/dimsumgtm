@@ -1,6 +1,6 @@
 import type { Db } from "../db/client";
 import type { Connector, DiscoveredAccount, Mode } from "./define";
-import { listLogins, setLoginStatus, siteStatus } from "./logins";
+import { listLogins, siteStatus } from "./logins";
 
 export interface ConnectorState {
   mode: Mode;
@@ -25,8 +25,7 @@ export function legacyLogin(db: Db, platform: string) {
   return listLogins(db, platform).find((l) => l.id === id)!;
 }
 
-export function saveConnectorState(db: Db, c: Connector, patch: Partial<Pick<ConnectorState, "mode" | "enabled" | "status" | "checkedAt">>): ConnectorState {
-  if (patch.status) setLoginStatus(db, legacyLogin(db, c.id).id, patch.status);
+export function saveConnectorState(db: Db, c: Connector, patch: Partial<Pick<ConnectorState, "mode" | "enabled">>): ConnectorState {
   const next = { ...connectorState(db, c), ...patch };
   db.prepare(
     `insert into connector_settings (connector_id, mode, enabled) values (?, ?, ?)

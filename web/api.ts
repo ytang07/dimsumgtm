@@ -43,16 +43,29 @@ export interface Account {
   handle: string;
   kind: "personal" | "company_page" | "creator";
   included: boolean;
+  loginId: number | null;
+  // Its login is signed in.
+  signedIn: boolean;
+}
+
+export interface LoginInfo {
+  id: number;
+  label: string;
+  status: "signed_in" | "signed_out" | "unknown";
+  checkedAt: number | null;
+  accountIds: number[];
 }
 
 export interface ConnectorInfo {
   id: string;
   name: string;
+  kind: "site" | "tool";
   modes: string[];
   mode: string;
   enabled: boolean;
   status: "signed_in" | "signed_out" | "unknown";
   checkedAt: number | null;
+  logins: LoginInfo[];
   accounts: Account[];
 }
 
