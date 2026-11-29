@@ -13,6 +13,9 @@ import { createChromeRuntime } from "./runtime/browser";
 import { defaultModelId, weeklyCollectDue } from "./schedule";
 import { getSettings } from "./settings";
 import { tagNewPosts } from "./topics/tag";
+import { recoverPosting } from "./publish/post";
+import { postNow, startScheduler } from "./publish/scheduler";
+import { createKeepAwake, createNotifier } from "./publish/system";
 
 const config = loadConfig();
 const db = openDb(config.dbPath);
@@ -21,9 +24,22 @@ const runs = createRunManager(db);
 const recovered = runs.recoverInterrupted();
 const browser = createChromeRuntime(config.profileDir);
 const providerFor = makeProviderFor(db, secrets);
+const notify = createNotifier();
+const publishDeps = { db, browser, connectors: builtinConnectors, artifactsDir: config.artifactsDir, notify, keepAwake: createKeepAwake() };
+const unsure = recoverPosting(db);
+if (unsure) notify(`${unsure} post(s) were interrupted. Check the Publish page.`);
 seedEnvModel(db, secrets);
 
-const app = await buildApp({ config, db, secrets, runs, browser, connectors: builtinConnectors, providerFor });
+const app = await buildApp({
+  config,
+  db,
+  secrets,
+  runs,
+  browser,
+  connectors: builtinConnectors,
+  providerFor,
+  postNow: (id) => postNow(publishDeps, id),
+});
 
 const webDist = join(process.cwd(), "dist", "web");
 if (process.env.NODE_ENV === "production" && existsSync(webDist)) {
@@ -42,7 +58,9 @@ setInterval(() => {
   }
 }, 60_000).unref();
 
+let stopScheduler = () => {};
 const shutdown = async () => {
+  stopScheduler();
   await browser.close().catch(() => {});
   await app.close();
   db.close();
@@ -52,6 +70,7 @@ process.on("SIGINT", shutdown);
 process.on("SIGTERM", shutdown);
 
 await app.listen({ host: config.host, port: config.port });
+stopScheduler = startScheduler(publishDeps);
 console.log(`Agent Hub is running at http://${config.host}:${config.port}`);
 console.log(`Data: ${config.home}${recovered ? ` (marked ${recovered} unfinished run(s) as interrupted)` : ""}`);
 if (!secrets.get("ANTHROPIC_API_KEY") && !secrets.get("AZURE_OPENAI_API_KEY")) {

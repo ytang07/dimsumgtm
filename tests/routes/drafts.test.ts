@@ -54,4 +54,13 @@ describe("draft routes", () => {
     expect(q.map((t: any) => t.status).sort()).toEqual(["canceled", "posted"]);
     expect((await app.inject({ method: "POST", url: `/api/targets/${t1}/resolve`, payload: { status: "posted" } })).statusCode).toBe(409);
   });
+
+  it("post now hands the target to the scheduler", async () => {
+    const db = tempDb();
+    const calls: number[] = [];
+    const app = await buildApp({ db, postNow: async (id) => void calls.push(id) });
+    expect((await app.inject({ method: "POST", url: "/api/targets/7/post-now" })).statusCode).toBe(200);
+    expect(calls).toEqual([7]);
+  });
 });
+
