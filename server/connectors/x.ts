@@ -1,4 +1,5 @@
 import { defineConnector } from "./define";
+import { xPublisher } from "./publishers/x";
 import { analyticsOutput, hasCookie, readLimits, RECORD_GUIDE } from "./shared";
 
 export const x = defineConnector({
@@ -22,6 +23,7 @@ export const x = defineConnector({
     },
   },
   limits: readLimits,
+  publisher: xPublisher(),
   capabilities: {
     "analytics.read": {
       access: "read",

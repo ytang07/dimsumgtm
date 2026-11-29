@@ -1,0 +1,55 @@
+import { PostAbort, type Publisher } from "../define";
+import { absolute, checkCaption, CONFIRM_MS, pasteText, settle, UPLOAD_MS, VIDEO_MS, waitForCount, type PosterOptions } from "./common";
+
+const SEL = {
+  box: '[data-testid="tweetTextarea_0"]',
+  file: 'input[data-testid="fileInput"]',
+  post: '[data-testid="tweetButton"]',
+  toastLink: '[data-testid="toast"] a[href*="/status/"]',
+};
+
+export function xPublisher(opts: PosterOptions = {}): Publisher {
+  const base = opts.base ?? "https://x.com";
+  return {
+    async publish(ctx) {
+      const { page } = ctx;
+      await page.goto(`${base}/compose/post${opts.query ?? ""}`, { waitUntil: "domcontentloaded", timeout: 30_000 });
+      await settle(page);
+      const box = page.locator(SEL.box).first();
+      await box.waitFor({ timeout: 20_000 }).catch(() => {
+        throw new PostAbort("X's composer didn't open.");
+      });
+
+      if (ctx.media.length) {
+        const video = ctx.media.some((m) => m.kind === "video");
+        await page.locator(SEL.file).first().setInputFiles(ctx.media.map((m) => m.path));
+        const found = await waitForCount(async () => {
+          const els = await page.locator('[data-testid="attachments"] [data-testid="attachment"]').count();
+          return els || (await page.locator('[data-testid="attachments"] img, [data-testid="attachments"] video').count());
+        }, ctx.media.length, video ? VIDEO_MS : UPLOAD_MS);
+        if (found !== ctx.media.length) throw new PostAbort(`Expected ${ctx.media.length} images in the composer, found ${found}.`);
+      }
+
+      await pasteText(page, box, ctx.caption);
+      await checkCaption(box, ctx.caption);
+
+      const post = page.locator(SEL.post).first();
+      const ready = Date.now() + (ctx.media.some((m) => m.kind === "video") ? VIDEO_MS : UPLOAD_MS);
+      while ((await post.getAttribute("aria-disabled")) === "true" || (await post.isDisabled())) {
+        if (Date.now() > ready) throw new PostAbort("X's Post button stayed disabled.");
+        await page.waitForTimeout(500);
+      }
+
+      await ctx.shoot("before");
+      ctx.submitting();
+      await post.click();
+      const link = page.locator(SEL.toastLink).first();
+      const href = await link.waitFor({ timeout: opts.confirmMs ?? CONFIRM_MS }).then(
+        () => link.getAttribute("href"),
+        () => null,
+      );
+      await ctx.shoot("after");
+      return href ? { url: absolute(href, page) } : {};
+    },
+  };
+}
