@@ -32,6 +32,9 @@ export function fakePool(opts: { onNewPage?: (dir: string) => Promise<void> | vo
   const runtimes = new Map<string, ReturnType<typeof fakeRuntime>>();
   const pool = {
     dirs,
+    get closed() {
+      return [...runtimes.values()].reduce((n, r) => n + r.closed, 0);
+    },
     for(dir: string) {
       let r = runtimes.get(dir);
       if (!r) {

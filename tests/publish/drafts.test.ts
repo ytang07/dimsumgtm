@@ -9,6 +9,7 @@ import {
   createDraft,
   DraftLockedError,
   DraftProblemsError,
+  draftProblems,
   getDraft,
   listQueue,
   markTarget,
@@ -16,13 +17,15 @@ import {
   updateDraft,
 } from "../../server/publish/drafts";
 import { saveMedia } from "../../server/publish/media";
-import { addAccount, tempDb } from "../helpers/db";
+import { addAccount, addLogin, tempDb } from "../helpers/db";
 
 const HOUR = 3_600_000;
 
 function seed() {
   const db = tempDb();
   const dir = mkdtempSync(join(tmpdir(), "ah-media-"));
+  addLogin(db, "x");
+  addLogin(db, "instagram");
   const x = addAccount(db, "x", "me");
   const ig = addAccount(db, "instagram", "oss4", "creator");
   for (const c of ["x", "instagram"]) db.prepare("insert into connector_settings (connector_id, mode, status) values (?, 'browser', 'signed_in')").run(c);
@@ -85,14 +88,21 @@ describe("drafts", () => {
 
   it("a signed-out account is a problem", () => {
     const { db, x, a, at } = seed();
-    db.prepare("update connector_settings set status = 'signed_out' where connector_id = 'x'").run();
+    db.prepare("update logins set status = 'signed_out' where platform = 'x'").run();
     const d = createDraft(db, { caption: "hi", mediaIds: [a], targets: [{ accountId: x, scheduledAt: at }] });
     expect(() => approveDraft(db, d.id)).toThrow(DraftProblemsError);
     try {
       approveDraft(db, d.id);
     } catch (err) {
-      expect((err as DraftProblemsError).problems[0].problems).toContain("Sign in to X first.");
+      expect((err as DraftProblemsError).problems[0].problems).toContain("Sign in to @me on X first.");
     }
+  });
+
+  it("an account with no login is a problem", () => {
+    const { db, x, a, at } = seed();
+    db.prepare("update accounts set login_id = null where id = ?").run(x);
+    const d = createDraft(db, { caption: "hi", mediaIds: [a], targets: [{ accountId: x, scheduledAt: at }] });
+    expect(draftProblems(db, d.id)[0].problems).toContain("Sign in to @me on X first.");
   });
 
   it("a time in the past is a problem", () => {

@@ -5,13 +5,14 @@ import { describe, expect, it } from "vitest";
 import { approveDraft, createDraft, getTarget, markTarget } from "../../server/publish/drafts";
 import { saveMedia } from "../../server/publish/media";
 import { GRACE_MS, postNow, tick, type SchedulerDeps } from "../../server/publish/scheduler";
-import { addAccount, tempDb } from "../helpers/db";
-import { fakeRuntime } from "../helpers/fake-runtime";
+import { addAccount, addLogin, tempDb } from "../helpers/db";
+import { fakePool } from "../helpers/fake-runtime";
 
 const MIN = 60_000;
 
 function setup(post?: SchedulerDeps["post"]) {
   const db = tempDb();
+  addLogin(db, "x");
   const acc = addAccount(db, "x", "me");
   db.prepare("insert into connector_settings (connector_id, mode, status) values ('x', 'browser', 'signed_in')").run();
   const m = saveMedia(db, mkdtempSync(join(tmpdir(), "ah-m-")), Buffer.from("img"), "image/png").id;
@@ -20,7 +21,8 @@ function setup(post?: SchedulerDeps["post"]) {
   const notes: string[] = [];
   const deps: SchedulerDeps = {
     db,
-    browser: fakeRuntime(),
+    browsers: fakePool(),
+    home: "/ah",
     connectors: [],
     artifactsDir: tmpdir(),
     notify: (n) => void notes.push(n),

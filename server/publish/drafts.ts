@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { accountLogin } from "../connectors/logins";
 import type { Db } from "../db/client";
 import { checkTarget, type Site } from "./limits";
 import { getMedia, publicMedia, type MediaRow } from "./media";
@@ -187,8 +188,7 @@ export function draftProblems(db: Db, id: number, now = Date.now()): { targetId:
   for (const t of d.targets) {
     if (t.status === "canceled") continue;
     const problems = checkTarget(t.platform, { caption: t.caption, title: d.title ?? undefined, media });
-    const st = db.prepare("select status, enabled from connector_settings where connector_id = ?").get(t.platform) as { status: string; enabled: number } | undefined;
-    if (st?.status !== "signed_in") problems.push(`Sign in to ${POST_SITES[t.platform]} first.`);
+    if (accountLogin(db, t.accountId)?.status !== "signed_in") problems.push(`Sign in to ${t.handle} on ${POST_SITES[t.platform]} first.`);
     if (t.scheduledAt < now - PAST_TOLERANCE_MS) problems.push("Pick a time in the future.");
     if (problems.length) out.push({ targetId: t.id, problems });
   }

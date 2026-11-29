@@ -2,15 +2,16 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import type { Page } from "playwright-core";
 import { PostAbort, type Connector } from "../connectors/define";
-import { saveConnectorState } from "../connectors/state";
+import { accountLogin, setLoginStatus } from "../connectors/logins";
 import type { Db } from "../db/client";
 import { homeUrlOf } from "../routes/connectors";
-import type { BrowserRuntime } from "../runtime/browser";
+import { profilePath, type BrowserPool } from "../runtime/pool";
 import { contentHash, draftMedia, getTarget, markTarget, POST_SITES, type TargetView } from "./drafts";
 
 export interface PostDeps {
   db: Db;
-  browser: BrowserRuntime;
+  browsers: BrowserPool;
+  home: string;
   connectors: Connector[];
   artifactsDir: string;
   notify(message: string): void;
@@ -51,18 +52,21 @@ export async function postTarget(deps: PostDeps, targetId: number): Promise<Targ
   }
   const connector = deps.connectors.find((c) => c.id === t.platform && c.publisher);
   if (!connector?.publisher) return fail(`Posting to ${site} isn't available yet.`);
+  // Each account posts from its own login's profile; never from another account's.
+  const login = accountLogin(db, t.accountId);
+  if (!login) return fail("This account's login was removed. Sign in again on the Connectors page.");
 
   if (!claimTarget(db, targetId)) return getTarget(db, targetId)!;
   let page: Page | undefined;
   let submitted = false;
   const shots: { before?: string; after?: string } = {};
   try {
-    page = await deps.browser.newPage();
+    page = await deps.browsers.for(profilePath(deps.home, login)).newPage();
     await page.goto(homeUrlOf(connector), { waitUntil: "domcontentloaded", timeout: 30_000 });
     await page.waitForLoadState?.("networkidle", { timeout: 5_000 }).catch(() => {});
     const check = await connector.auth.checkSignedIn(page);
     if (!check.signedIn) {
-      saveConnectorState(db, connector, { status: "signed_out", checkedAt: Date.now() });
+      setLoginStatus(db, login.id, "signed_out");
       return fail(`Signed out of ${site}. Sign in on the Connectors page.`);
     }
     const acc = db.prepare("select external_id, handle, kind from accounts where id = ?").get(t.accountId) as any;

@@ -4,11 +4,12 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { buildApp } from "../../server/app";
 import { loadConfig } from "../../server/config";
-import { addAccount, tempDb } from "../helpers/db";
+import { addAccount, addLogin, tempDb } from "../helpers/db";
 import { PNG } from "../helpers/media";
 
 async function setup() {
   const db = tempDb();
+  addLogin(db, "x");
   const x = addAccount(db, "x", "me");
   db.prepare("insert into connector_settings (connector_id, mode, status) values ('x', 'browser', 'signed_in')").run();
   const app = await buildApp({ db, config: loadConfig({ AGENT_HUB_HOME: mkdtempSync(join(tmpdir(), "ah-")) }) });
