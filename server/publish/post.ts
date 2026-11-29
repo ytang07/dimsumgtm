@@ -18,6 +18,16 @@ export interface PostDeps {
 
 const siteName = (t: TargetView) => POST_SITES[t.platform] ?? t.platform;
 
+// A post more than this late is never published on its own; it waits for the user.
+export const GRACE_MS = 15 * 60_000;
+
+class PostLate extends PostAbort {}
+
+// Moves a target from scheduled to posting only if nobody else has (a second scheduler on the same data).
+export function claimTarget(db: Db, targetId: number): boolean {
+  return db.prepare("update draft_targets set status = 'posting', started_at = ? where id = ? and status = 'scheduled'").run(Date.now(), targetId).changes === 1;
+}
+
 // Publishes one approved target. Never retries; an error after the final click is "unsure".
 export async function postTarget(deps: PostDeps, targetId: number): Promise<TargetView> {
   const { db } = deps;
@@ -42,7 +52,7 @@ export async function postTarget(deps: PostDeps, targetId: number): Promise<Targ
   const connector = deps.connectors.find((c) => c.id === t.platform && c.publisher);
   if (!connector?.publisher) return fail(`Posting to ${site} isn't available yet.`);
 
-  markTarget(db, targetId, "posting", { startedAt: Date.now() });
+  if (!claimTarget(db, targetId)) return getTarget(db, targetId)!;
   let page: Page | undefined;
   let submitted = false;
   const shots: { before?: string; after?: string } = {};
@@ -65,7 +75,11 @@ export async function postTarget(deps: PostDeps, targetId: number): Promise<Targ
       caption: t.caption,
       title: draft.title ?? undefined,
       signal: new AbortController().signal,
-      submitting: () => void (submitted = true),
+      // Checked at the last moment, right before the final click: a slow upload or a sleeping Mac can make a post late.
+      submitting: () => {
+        if (Date.now() > t.scheduledAt + GRACE_MS) throw new PostLate("Too late to post: more than 15 minutes past the scheduled time. Post it now or reschedule it.");
+        submitted = true;
+      },
       shoot: async (label) => {
         const path = join(dir, `${targetId}-${label}.png`);
         try {
@@ -87,6 +101,11 @@ export async function postTarget(deps: PostDeps, targetId: number): Promise<Targ
     return getTarget(db, targetId)!;
   } catch (err) {
     const msg = (err as Error).message.split("\n")[0];
+    if (err instanceof PostLate) {
+      markTarget(db, targetId, "missed", { error: msg, screenshotBefore: shots.before, finishedAt: Date.now() });
+      deps.notify(`Missed a post to ${site}: it ran past its time. Post it now or reschedule it.`);
+      return getTarget(db, targetId)!;
+    }
     if (submitted && !(err instanceof PostAbort)) {
       markTarget(db, targetId, "unsure", { error: `Not sure it went out: ${msg}`, screenshotBefore: shots.before, screenshotAfter: shots.after, finishedAt: Date.now() });
       deps.notify(`Check ${site}: not sure the post went out`);

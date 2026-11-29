@@ -65,6 +65,12 @@ describe("X poster", () => {
     expect(c.submitted).toBe(false);
   });
 
+  it("stops before posting if a different X account is signed in", async () => {
+    const before = srv.finals.length;
+    await expect(xPublisher({ base: srv.base }).publish(await ctx({ account: { externalId: "other", handle: "@other", kind: "personal" } }))).rejects.toThrow(/@?me.*other|other.*me/);
+    expect(srv.finals.length).toBe(before);
+  });
+
   it("stops before posting if an image was dropped", async () => {
     const before = srv.finals.length;
     await expect(xPublisher({ base: srv.base, query: "?drop=1" }).publish(await ctx())).rejects.toThrow(/2 images.*1/);

@@ -15,6 +15,13 @@ export function xPublisher(opts: PosterOptions = {}): Publisher {
       const { page } = ctx;
       await page.goto(`${base}/compose/post${opts.query ?? ""}`, { waitUntil: "domcontentloaded", timeout: 30_000 });
       await settle(page);
+      // Only post as the approved account: X lets one browser switch between accounts.
+      const profile = await page.locator('a[data-testid="AppTabBar_Profile_Link"]').first().getAttribute("href", { timeout: 15_000 }).catch(() => null);
+      const signedInAs = profile?.replace(/^\//, "").split(/[/?#]/)[0].toLowerCase();
+      const want = ctx.account.handle.replace(/^@/, "").toLowerCase();
+      if (!signedInAs) throw new PostAbort("Couldn't tell which X account is signed in.");
+      if (signedInAs !== want) throw new PostAbort(`X is signed in as @${signedInAs}, not @${want}.`);
+
       const box = page.locator(SEL.box).first();
       await box.waitFor({ timeout: 20_000 }).catch(() => {
         throw new PostAbort("X's composer didn't open.");

@@ -1,7 +1,7 @@
 import { getTarget, markTarget, POST_SITES, rescheduleTarget, type TargetView } from "./drafts";
-import { postTarget, type PostDeps } from "./post";
+import { GRACE_MS, postTarget, type PostDeps } from "./post";
 
-export const GRACE_MS = 15 * 60_000;
+export { GRACE_MS };
 export const AWAKE_WINDOW_MS = 60 * 60_000;
 export const TICK_MS = 30_000;
 

@@ -119,4 +119,12 @@ describe("drafts", () => {
     cancelTarget(db, d.targets[1].id);
     expect(getDraft(db, d.id)!.targets.find((t) => t.id === d.targets[1].id)!.status).toBe("canceled");
   });
+
+  it("an unsure post can't be canceled, so its record stays", () => {
+    const { db, x, a, at } = seed();
+    const d = approveDraft(db, createDraft(db, { caption: "hi", mediaIds: [a], targets: [{ accountId: x, scheduledAt: at }] }).id);
+    markTarget(db, d.targets[0].id, "unsure", { error: "?" });
+    expect(() => cancelTarget(db, d.targets[0].id)).toThrow();
+  });
 });
+

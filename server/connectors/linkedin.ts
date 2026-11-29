@@ -43,6 +43,9 @@ export const linkedin = defineConnector({
       }
       // Pages the member can post as. Added with collection off; they're for posting until the user opts in.
       const names = await linkedinIdentities(page).catch(() => [] as string[]);
+      // The first "Post as" row is the member's own name: use it for the profile's handle.
+      const me = found.find((f) => f.kind === "personal");
+      if (me && names[0]) me.handle = names[0];
       const known = new Set(found.map((f) => f.handle.toLowerCase()));
       for (const name of names.slice(1)) {
         if (known.has(name.toLowerCase())) continue;

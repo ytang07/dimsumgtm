@@ -207,7 +207,8 @@ export function approveDraft(db: Db, id: number): DraftView {
 
 export function cancelTarget(db: Db, targetId: number): void {
   const t = getTarget(db, targetId);
-  if (!t || t.status === "posting" || t.status === "posted") throw new DraftInputError("This post can't be canceled now");
+  // An unsure post may have gone out: keep its record until the user says what happened.
+  if (!t || ["posting", "posted", "unsure"].includes(t.status)) throw new DraftInputError("This post can't be canceled now");
   db.transaction(() => {
     db.prepare("update draft_targets set status = 'canceled' where id = ?").run(targetId);
     // Canceling changes what's covered; keep an approved draft's fingerprint in step.

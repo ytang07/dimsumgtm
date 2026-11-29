@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { PostAbort, type Publisher } from "../../server/connectors/define";
 import { approveDraft, createDraft, getTarget } from "../../server/publish/drafts";
 import { saveMedia } from "../../server/publish/media";
-import { postTarget, recoverPosting } from "../../server/publish/post";
+import { claimTarget, GRACE_MS, postTarget, recoverPosting } from "../../server/publish/post";
 import { testConnector } from "../helpers/connector";
 import { addAccount, tempDb } from "../helpers/db";
 import { fakePublisher } from "../helpers/fake-publisher";
@@ -92,6 +92,33 @@ describe("postTarget", () => {
     db.prepare("update draft_targets set status = 'posted' where id = ?").run(targetId);
     await postTarget(deps, targetId);
     expect(calls).toHaveLength(0);
+  });
+});
+
+describe("late and double posts", () => {
+  it("never clicks the final button once a post is past its grace period", async () => {
+    let clicked = false;
+    const { publisher } = fakePublisher(async (ctx) => {
+      ctx.submitting();
+      clicked = true;
+      return { url: "https://x.com/me/status/1" };
+    });
+    const { db, deps, targetId, draftId } = setup(publisher);
+    // Keep the approval valid: move the time and re-stamp, as a reschedule would.
+    const { rescheduleTarget } = await import("../../server/publish/drafts");
+    rescheduleTarget(db, targetId, Date.now() - GRACE_MS - 60_000);
+    expect((db.prepare("select status from drafts where id = ?").get(draftId) as any).status).toBe("approved");
+    const t = await postTarget(deps, targetId);
+    expect(clicked).toBe(false);
+    expect(t).toMatchObject({ status: "missed" });
+    expect(t.error).toMatch(/late/i);
+  });
+
+  it("claims a target only once", () => {
+    const { db, targetId } = setup(fakePublisher().publisher);
+    expect(claimTarget(db, targetId)).toBe(true);
+    expect(claimTarget(db, targetId)).toBe(false);
+    expect(getTarget(db, targetId)!.status).toBe("posting");
   });
 });
 

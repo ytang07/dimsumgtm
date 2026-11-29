@@ -80,6 +80,18 @@ describe("LinkedIn poster", () => {
     expect(err.message).toMatch(/confirm/);
   });
 
+  it("stops before posting if LinkedIn dropped an image", async () => {
+    const before = srv.finals.length;
+    await expect(linkedinPublisher({ base: srv.base, query: "?drop=1" }).publish(await ctx(me))).rejects.toThrow(/3 images.*2/);
+    expect(srv.finals.length).toBe(before);
+  });
+
+  it("stops before posting if the profile isn't the approved account", async () => {
+    const before = srv.finals.length;
+    await expect(linkedinPublisher({ base: srv.base }).publish(await ctx({ ...me, handle: "someone-else" }))).rejects.toBeInstanceOf(PostAbort);
+    expect(srv.finals.length).toBe(before);
+  });
+
   it("lists the identities the composer can post as", async () => {
     const page = await (await browser.newContext()).newPage();
     await page.goto(`${srv.base}/feed/`);

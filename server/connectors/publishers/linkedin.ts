@@ -72,8 +72,13 @@ export function linkedinPublisher(opts: PosterOptions = {}): Publisher {
 
       // Pick the identity: the profile is always the first row; a page is matched by its name.
       const rows = await postAsRows(page);
-      const want = account.kind === "company_page" ? rows.find((r) => normalize(r.name).toLowerCase() === normalize(account.handle).toLowerCase()) : rows[0];
+      const want = account.kind === "company_page" ? rows.find((r, i) => i > 0 && normalize(r.name).toLowerCase() === normalize(account.handle).toLowerCase()) : rows[0];
       if (!want) throw new PostAbort(`Can't post as ${account.handle}: it isn't in LinkedIn's "Post as" list.`);
+      // The profile row must be the approved person (handles may be a name or a vanity id like "yujiantang").
+      const key = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+      if (account.kind !== "company_page" && key(want.name) !== key(account.handle)) {
+        throw new PostAbort(`LinkedIn is signed in as ${want.name}, not ${account.handle}.`);
+      }
       if (!(await want.radio.isChecked())) await want.radio.check({ force: true });
       await page.waitForTimeout(800);
       if (await page.getByText("Post as", { exact: true }).first().isVisible().catch(() => false)) await page.keyboard.press("Escape");
@@ -85,9 +90,15 @@ export function linkedinPublisher(opts: PosterOptions = {}): Publisher {
         const chooser = page.waitForEvent("filechooser", { timeout: 15_000 });
         await page.getByRole("button", { name: /^(media|add media)$/i }).first().click();
         await (await chooser).setFiles(ctx.media.map((m) => m.path));
+        // The image editor shows "1 of N": N must be every approved image.
+        if (!video) {
+          const counter = page.getByText(/^\s*1 of \d+\s*$/).first();
+          const text = await counter.waitFor({ timeout: ctx.media.length === 1 ? 10_000 : UPLOAD_MS }).then(() => counter.innerText(), () => "");
+          const n = Number(/of (\d+)/.exec(text)?.[1] ?? (ctx.media.length === 1 ? 1 : 0));
+          if (n !== ctx.media.length) throw new PostAbort(`Expected ${ctx.media.length} images in LinkedIn's editor, it shows ${n}.`);
+        }
         const next = page.getByRole("button", { name: /^next$/i }).first();
-        await next.waitFor({ timeout: 5_000 }).then(() => next.click(), () => {});
-        // The composer shows no reliable item count; require at least one preview.
+        await next.waitFor({ timeout: video ? VIDEO_MS : 15_000 }).then(() => next.click(), () => {});
         const shown = await waitForCount(() => page.locator('img[src^="blob:"], video[src^="blob:"]').count(), 1, video ? VIDEO_MS : UPLOAD_MS);
         if (shown < 1) throw new PostAbort("LinkedIn didn't show the uploaded media.");
       }
