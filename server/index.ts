@@ -9,7 +9,7 @@ import { startCollect } from "./jobs/collect";
 import { makeProviderFor, seedEnvModel } from "./providers/registry";
 import { runningCollect } from "./routes/jobs";
 import { createRunManager } from "./runs/manager";
-import { createChromeRuntime } from "./runtime/browser";
+import { createBrowserPool } from "./runtime/pool";
 import { defaultModelId, weeklyCollectDue } from "./schedule";
 import { getSettings } from "./settings";
 import { tagNewPosts } from "./topics/tag";
@@ -22,7 +22,8 @@ const db = openDb(config.dbPath);
 const secrets = envSecrets(config.envFile);
 const runs = createRunManager(db);
 const recovered = runs.recoverInterrupted();
-const browser = createChromeRuntime(config.profileDir);
+const browsers = createBrowserPool();
+const browser = browsers.for(config.profileDir);
 const providerFor = makeProviderFor(db, secrets);
 const notify = createNotifier();
 const publishDeps = { db, browser, connectors: builtinConnectors, artifactsDir: config.artifactsDir, notify, keepAwake: createKeepAwake() };
@@ -61,7 +62,7 @@ setInterval(() => {
 let stopScheduler = () => {};
 const shutdown = async () => {
   stopScheduler();
-  await browser.close().catch(() => {});
+  await browsers.closeAll().catch(() => {});
   await app.close();
   db.close();
   process.exit(0);
