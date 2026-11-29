@@ -9,6 +9,7 @@ export interface Config {
   dbPath: string;
   profileDir: string;
   artifactsDir: string;
+  mediaDir: string;
   port: number;
   host: "127.0.0.1";
   envFile: string;
@@ -24,12 +25,13 @@ export function loadConfig(
     dbPath: join(home, "data.db"),
     profileDir: join(home, "chrome-profile"),
     artifactsDir: join(home, "artifacts"),
+    mediaDir: join(home, "media"),
     port: Number(env.PORT ?? 4317),
     host: "127.0.0.1",
     envFile: env.AGENT_HUB_ENV_FILE ?? join(process.cwd(), ".env.local"),
   };
   if (opts.createDirs !== false) {
-    for (const dir of [config.home, config.profileDir, config.artifactsDir]) {
+    for (const dir of [config.home, config.profileDir, config.artifactsDir, config.mediaDir]) {
       mkdirSync(dir, { recursive: true });
     }
   }

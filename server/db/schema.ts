@@ -142,4 +142,51 @@ export const MIGRATIONS: string[] = [
     value text not null
   );
   `,
+  `
+  create table media (
+    id integer primary key,
+    user_id text not null default 'local',
+    sha256 text not null,
+    path text not null,
+    kind text not null check (kind in ('image', 'video', 'pdf')),
+    mime text not null,
+    bytes integer not null,
+    name text,
+    created_at integer not null default (unixepoch() * 1000),
+    unique (user_id, sha256)
+  );
+  create table drafts (
+    id integer primary key,
+    user_id text not null default 'local',
+    caption text not null default '',
+    title text,
+    status text not null default 'draft' check (status in ('draft', 'approved', 'canceled')),
+    approved_hash text,
+    approved_at integer,
+    created_at integer not null default (unixepoch() * 1000),
+    updated_at integer not null default (unixepoch() * 1000)
+  );
+  create table draft_media (
+    draft_id integer not null references drafts(id) on delete cascade,
+    media_id integer not null references media(id),
+    position integer not null,
+    primary key (draft_id, position)
+  );
+  create table draft_targets (
+    id integer primary key,
+    user_id text not null default 'local',
+    draft_id integer not null references drafts(id) on delete cascade,
+    account_id integer not null references accounts(id),
+    scheduled_at integer not null,
+    caption_override text,
+    status text not null default 'pending' check (status in ('pending', 'scheduled', 'posting', 'posted', 'failed', 'missed', 'unsure', 'canceled')),
+    post_url text,
+    error text,
+    screenshot_before text,
+    screenshot_after text,
+    started_at integer,
+    finished_at integer
+  );
+  create index draft_targets_due on draft_targets(status, scheduled_at);
+  `,
 ];
