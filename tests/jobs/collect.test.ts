@@ -7,7 +7,7 @@ import { DEFAULT_SETTINGS } from "../../server/config";
 import type { AgentResult, RunAgentOpts } from "../../server/engine/loop";
 import { createRunManager } from "../../server/runs/manager";
 import { testConnector } from "../helpers/connector";
-import { addAccount, tempDb } from "../helpers/db";
+import { addAccount, addLogin, tempDb } from "../helpers/db";
 import { fakeRuntime } from "../helpers/fake-runtime";
 import { scriptedProvider } from "../helpers/scripted-provider";
 
@@ -37,6 +37,7 @@ function setup(opts: { connectors: ReturnType<typeof testConnector>[]; agent?: (
   };
   for (const c of opts.connectors) {
     db.prepare("insert into connector_settings (connector_id, mode, status) values (?, ?, 'signed_in')").run(c.id, c.defaultMode);
+    addLogin(db, c.id);
   }
   return { db, runs, deps, agentCalls, tagged };
 }
@@ -128,7 +129,7 @@ describe("collect job", () => {
     const opened: string[] = [];
     const never = testConnector({ id: "never", name: "Never", auth: { loginUrl: "http://127.0.0.1/login", checkSignedIn: async () => (opened.push("never"), { signedIn: true }) } });
     const { db, runs, deps } = setup({ connectors: [testConnector(), never] });
-    db.prepare("update connector_settings set status = 'unknown' where connector_id = 'never'").run();
+    db.prepare("update logins set status = 'unknown' where platform = 'never'").run();
     addAccount(db, "test", "me");
     addAccount(db, "never", "n");
     const id = startCollect(deps, { modelId: 1 });
@@ -140,7 +141,7 @@ describe("collect job", () => {
 
   it("fails clearly when no site is signed in", async () => {
     const { db, runs, deps } = setup({ connectors: [testConnector()] });
-    db.prepare("update connector_settings set status = 'signed_out'").run();
+    db.prepare("update logins set status = 'signed_out'").run();
     addAccount(db, "test", "me");
     const id = startCollect(deps, { modelId: 1 });
     await runs.waitFor(id);

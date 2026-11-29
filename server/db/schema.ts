@@ -189,4 +189,24 @@ export const MIGRATIONS: string[] = [
   );
   create index draft_targets_due on draft_targets(status, scheduled_at);
   `,
+  `
+  create table logins (
+    id integer primary key,
+    user_id text not null default 'local',
+    platform text not null,
+    label text not null,
+    profile_dir text not null,
+    status text not null default 'unknown' check (status in ('signed_in', 'signed_out', 'unknown')),
+    checked_at integer,
+    created_at integer not null default (unixepoch() * 1000)
+  );
+  alter table accounts add column login_id integer references logins(id) on delete set null;
+  insert into logins (platform, label, profile_dir, status, checked_at)
+    select p.platform, 'Login 1', 'chrome-profile',
+      coalesce((select case when s.status in ('signed_in', 'signed_out') then s.status else 'unknown' end from connector_settings s where s.connector_id = p.platform), 'unknown'),
+      (select s.checked_at from connector_settings s where s.connector_id = p.platform)
+    from (select connector_id platform from connector_settings union select platform from accounts) p
+    order by p.platform;
+  update accounts set login_id = (select id from logins where logins.platform = accounts.platform);
+  `,
 ];
