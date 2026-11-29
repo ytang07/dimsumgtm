@@ -45,7 +45,7 @@ Decided with Yujian on 2026-11-28.
 
 - **What a draft holds:** media items in order, a base caption, and one or more **targets**. A target is an account, a scheduled time and, optionally, its own caption. A per-target caption is needed because X allows 280 characters where LinkedIn allows 3,000.
 - **Statuses:**
-  - Draft: `draft → approved → (each target) scheduled → posting → posted | failed | missed | unsure`, plus `canceled`.
+  - Draft: `draft → approved → (each target) pending → scheduled → posting → posted | failed | missed | unsure`, plus `canceled`.
 - **Approval freezes the draft.** Agent Hub stores a content hash of the media bytes, the captions and the target list at approval. Before posting, it recomputes the hash and refuses if it changed. Editing an approved draft moves it back to `draft` and its targets need approving again.
 - **Times and multiple pages:**
   - Times are entered and shown in the Mac's local time zone and stored as UTC.
@@ -68,7 +68,7 @@ Starting values. The first task confirms them on the live composers and adjusts 
 ## Scheduler
 
 - **Tick:** every 30 seconds. A due target is any `scheduled` target with time ≤ now, on an approved draft whose hash still matches.
-- **One post at a time,** through the agent's Chrome. It shares the browser with collection: a post waits for the current collection worker to finish its page, and collection waits while a post is in progress.
+- **One post at a time,** in its own tab of the agent's Chrome. Collection tabs run alongside it and don't interfere.
 - **Grace period:** if Agent Hub starts up, or the Mac wakes, more than **15 minutes** after a target's time, the target becomes `missed` and waits. Yujian can choose **Post now** or **Reschedule**. It never posts late on its own.
 - **Keeping the Mac awake:** while any target is due within the next 60 minutes, Agent Hub holds `caffeinate -i` (idle-sleep prevention, no admin rights needed). It can't stop sleep when the lid is closed on battery, and it can't wake a sleeping Mac. The queue page says so next to the next post.
 - **No double posts:**
