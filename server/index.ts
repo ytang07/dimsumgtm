@@ -37,6 +37,7 @@ const app = await buildApp({
   secrets,
   runs,
   browser,
+  browsers,
   connectors: builtinConnectors,
   providerFor,
   postNow: (id) => postNow(publishDeps, id),

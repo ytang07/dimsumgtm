@@ -64,15 +64,6 @@ export function getAccount(db: Db, id: number): AccountRow | undefined {
   return r ? toAccount(r) : undefined;
 }
 
-export function upsertAccounts(db: Db, platform: string, found: DiscoveredAccount[]) {
-  const stmt = db.prepare(
-    `insert into accounts (platform, external_id, handle, kind, included, login_id) values (?, ?, ?, ?, ?, ?)
-     on conflict (user_id, platform, external_id) do update set handle = excluded.handle, kind = excluded.kind, login_id = coalesce(accounts.login_id, excluded.login_id)`,
-  );
-  const login = legacyLogin(db, platform).id;
-  db.transaction(() => found.forEach((a) => stmt.run(platform, a.externalId, a.handle, a.kind, a.collect === false ? 0 : 1, login)))();
-}
-
 export function discoveredFrom(c: Connector, check: { handle?: string }): DiscoveredAccount[] {
   const handle = check.handle ?? "me";
   return [{ externalId: handle, handle, kind: c.auth.accountKind ?? "personal" }];

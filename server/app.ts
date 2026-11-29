@@ -4,6 +4,7 @@ import type { Connector } from "./connectors/define";
 import type { Db } from "./db/client";
 import type { RunManager } from "./runs/manager";
 import type { BrowserRuntime } from "./runtime/browser";
+import type { BrowserPool } from "./runtime/pool";
 import { connectorRoutes } from "./routes/connectors";
 import { healthRoutes } from "./routes/health";
 import { modelRoutes } from "./routes/models";
@@ -26,6 +27,9 @@ export interface AppDeps {
   secrets: Secrets;
   runs: RunManager;
   browser: BrowserRuntime;
+  browsers: BrowserPool;
+  // Defaults to config.home; profiles live under it.
+  home: string;
   connectors: Connector[];
   providerFor: ProviderFor;
   postNow: (targetId: number) => Promise<void>;
@@ -63,6 +67,8 @@ export async function buildApp(deps: Partial<AppDeps>): Promise<FastifyInstance>
     const collectDeps = { db, runs, browser, connectors, providerFor, artifactsDir: config?.artifactsDir ?? tmpdir(), settings: () => getSettings(db), tagNewPosts };
     await app.register(async (a) => jobRoutes(a, collectDeps));
   }
-  if (db && browser && connectors) await app.register(async (a) => connectorRoutes(a, { db, browser, connectors }));
+  const { browsers } = deps;
+  const home = deps.home ?? config?.home;
+  if (db && browsers && home && connectors) await app.register(async (a) => connectorRoutes(a, { db, browsers, home, connectors }));
   return app;
 }
