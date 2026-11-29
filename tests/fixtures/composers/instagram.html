@@ -5,12 +5,13 @@
 <input id="file" type="file" multiple style="display:none">
 <script>
   const dlg = document.getElementById("dlg"), body = document.getElementById("body"), title = document.getElementById("title");
-  let count = 0;
+  let count = 0, video = false;
   document.getElementById("create").onclick = (e) => { e.preventDefault(); document.getElementById("menu").hidden = false; };
   document.getElementById("menupost").onclick = () => { dlg.hidden = false; body.innerHTML = '<button id="sel">Select from computer</button>'; document.getElementById("sel").onclick = () => document.getElementById("file").click(); };
   const next = (label, then) => { title.innerText = label; body.innerHTML = '<div role="button" id="next">Next</div>'; document.getElementById("next").onclick = then; };
   document.getElementById("file").addEventListener("change", (e) => {
     count = e.target.files.length - (MODE.drop ? 1 : 0);
+    video = [...e.target.files].some((f) => f.type.startsWith("video/") || f.name.endsWith(".mp4"));
     next("Crop", () => next("Edit", caption));
   });
   function caption() {
@@ -22,7 +23,8 @@
     document.getElementById("share").onclick = async () => {
       await finalClick("instagram", cap.innerText, count);
       if (MODE.noconfirm) return;
-      setTimeout(() => { title.innerText = "Post shared"; body.innerHTML = "<p>Your post has been shared.</p>"; }, 300);
+      // Videos process before the confirmation shows.
+      setTimeout(() => { title.innerText = video ? "Reel shared" : "Post shared"; body.innerHTML = video ? "<p>Your reel has been shared.</p>" : "<p>Your post has been shared.</p>"; }, video ? 2500 : 300);
     };
   }
 </script></body></html>

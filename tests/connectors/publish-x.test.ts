@@ -71,8 +71,12 @@ describe("X poster", () => {
     expect(srv.finals.length).toBe(before);
   });
 
-  it("returns no link when the confirmation never shows", async () => {
-    const out = await xPublisher({ base: srv.base, query: "?noconfirm=1", confirmMs: 1500 }).publish(await ctx());
-    expect(out).toEqual({});
+  it("throws (not an abort) when the confirmation never shows, so the post is marked unsure", async () => {
+    const c = await ctx();
+    const err = await xPublisher({ base: srv.base, query: "?noconfirm=1", confirmMs: 1500 }).publish(c).catch((e) => e);
+    expect(err).toBeInstanceOf(Error);
+    expect(err).not.toBeInstanceOf(PostAbort);
+    expect(err.message).toMatch(/confirm/);
+    expect(c.submitted).toBe(true);
   });
 });

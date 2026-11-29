@@ -1,6 +1,10 @@
 import type { Page } from "playwright-core";
 import { parseCount } from "./analytics";
 import { defineConnector, type CapabilityCtx } from "./define";
+import { captionFromOgTitle } from "./instagram-caption";
+import { instagramPublisher } from "./publishers/instagram";
+
+export { captionFromOgTitle };
 import { analyticsOutput, hasCookie, readLimits, RECORD_GUIDE } from "./shared";
 
 const LABELS = { Views: "views", Likes: "likes", Comments: "comments", Saves: "saves", Shares: "shares" } as const;
@@ -18,11 +22,6 @@ export function parseInsights(text: string): Partial<Record<(typeof LABELS)[keyo
   return out;
 }
 
-// og:title reads `<name> on Instagram: "<caption>"`.
-export function captionFromOgTitle(title: string | null | undefined): string | undefined {
-  const m = /on Instagram: "([\s\S]*)"\s*$/.exec(title ?? "");
-  return m?.[1].trim() || undefined;
-}
 
 const POST_LINK = /\/(p|reel)\/([\w-]+)\/?/;
 
@@ -156,6 +155,7 @@ export const instagram = defineConnector({
     },
   },
   limits: readLimits,
+  publisher: instagramPublisher(),
   capabilities: {
     "analytics.read": {
       access: "read",

@@ -74,6 +74,12 @@ describe("LinkedIn poster", () => {
     expect(srv.finals.at(-1)).toMatchObject({ author: "OSS4AI" });
   });
 
+  it("throws (not an abort) when the confirmation never shows", async () => {
+    const err = await linkedinPublisher({ base: srv.base, query: "?noconfirm=1", confirmMs: 1500 }).publish(await ctx(me)).catch((e) => e);
+    expect(err).not.toBeInstanceOf(PostAbort);
+    expect(err.message).toMatch(/confirm/);
+  });
+
   it("lists the identities the composer can post as", async () => {
     const page = await (await browser.newContext()).newPage();
     await page.goto(`${srv.base}/feed/`);

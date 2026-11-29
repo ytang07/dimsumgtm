@@ -43,11 +43,12 @@ export function xPublisher(opts: PosterOptions = {}): Publisher {
       await ctx.shoot("before");
       ctx.submitting();
       await post.click();
+      // No confirmation means we can't tell: throw so the post is marked unsure, never retried.
+      await page.locator('[data-testid="toast"]').first().waitFor({ timeout: opts.confirmMs ?? CONFIRM_MS }).catch(() => {
+        throw new Error("X didn't confirm the post was sent.");
+      });
       const link = page.locator(SEL.toastLink).first();
-      const href = await link.waitFor({ timeout: opts.confirmMs ?? CONFIRM_MS }).then(
-        () => link.getAttribute("href"),
-        () => null,
-      );
+      const href = await link.waitFor({ timeout: 3_000 }).then(() => link.getAttribute("href"), () => null);
       await ctx.shoot("after");
       return href ? { url: absolute(href, page) } : {};
     },
