@@ -7,6 +7,8 @@ export interface DiscoveredAccount {
   externalId: string;
   handle: string;
   kind: "personal" | "company_page" | "creator";
+  // false: add it with collection turned off (the user opts in on the Connectors page).
+  collect?: boolean;
 }
 
 export interface CapabilityCtx {

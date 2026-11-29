@@ -1,5 +1,6 @@
 import type { DiscoveredAccount } from "./define";
 import { defineConnector } from "./define";
+import { linkedinIdentities, linkedinPublisher } from "./publishers/linkedin";
 import { analyticsOutput, hasCookie, readLimits, RECORD_GUIDE } from "./shared";
 
 export const linkedin = defineConnector({
@@ -40,10 +41,21 @@ export const linkedin = defineConnector({
         seen.add(p.id);
         found.push({ externalId: p.id, handle: p.name || `Page ${p.id}`, kind: "company_page" });
       }
+      // Pages the member can post as. Added with collection off; they're for posting until the user opts in.
+      const names = await linkedinIdentities(page).catch(() => [] as string[]);
+      const known = new Set(found.map((f) => f.handle.toLowerCase()));
+      for (const name of names.slice(1)) {
+        if (known.has(name.toLowerCase())) continue;
+        known.add(name.toLowerCase());
+        found.push({ externalId: `name:${name}`, handle: name, kind: "company_page", collect: false });
+      }
+      await page.getByRole("button", { name: /^dismiss$/i }).first().click({ timeout: 3_000 }).catch(() => {});
+      await page.getByRole("button", { name: /^discard$/i }).first().click({ timeout: 2_000 }).catch(() => {});
       return found;
     },
   },
   limits: readLimits,
+  publisher: linkedinPublisher(),
   capabilities: {
     "analytics.read": {
       access: "read",

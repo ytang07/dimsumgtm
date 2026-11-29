@@ -52,10 +52,10 @@ export function getAccount(db: Db, id: number): AccountRow | undefined {
 
 export function upsertAccounts(db: Db, platform: string, found: DiscoveredAccount[]) {
   const stmt = db.prepare(
-    `insert into accounts (platform, external_id, handle, kind) values (?, ?, ?, ?)
+    `insert into accounts (platform, external_id, handle, kind, included) values (?, ?, ?, ?, ?)
      on conflict (user_id, platform, external_id) do update set handle = excluded.handle, kind = excluded.kind`,
   );
-  db.transaction(() => found.forEach((a) => stmt.run(platform, a.externalId, a.handle, a.kind)))();
+  db.transaction(() => found.forEach((a) => stmt.run(platform, a.externalId, a.handle, a.kind, a.collect === false ? 0 : 1)))();
 }
 
 export function discoveredFrom(c: Connector, check: { handle?: string }): DiscoveredAccount[] {

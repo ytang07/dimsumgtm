@@ -1,7 +1,10 @@
 <!doctype html><html><head><title>LinkedIn</title><script src="/common.js"></script></head><body>
 <button id="start">Start a post</button>
+<div class="ad-survey"><div><p>It's annoying or not interesting</p></div><div><input id="ad1" type="radio" name="ad"><label for="ad1"></label></div></div>
 <div id="composer" hidden>
-  <button id="author" aria-label="Yujian Tang">Yujian Tang</button>
+  <button aria-label="Dismiss">x</button>
+  <span id="header"><button id="author" aria-label="Yujian Tang">Yujian Tang</button>
+  <button>Post to Anyone</button></span>
   <div id="postas" hidden><p>Post as</p>
     <div class="row"><div><p>Yujian Tang</p></div><div><input id="r1" type="radio" name="a" checked><label for="r1"></label></div></div>
     <div class="row"><div><p>OSS4AI</p></div><div><input id="r2" type="radio" name="a"><label for="r2"></label></div></div>
@@ -17,7 +20,12 @@
   trimIfAsked(box);
   // LinkedIn turns each line into a paragraph, which reads back as a blank line.
   box.addEventListener("input", () => {});
-  document.getElementById("start").onclick = () => (document.getElementById("composer").hidden = false);
+  // LinkedIn draws the author row after the editor; ?slowheader=1 reproduces that.
+  const header = document.getElementById("header");
+  document.getElementById("start").onclick = () => {
+    if (MODE.slowheader) { header.hidden = true; setTimeout(() => (header.hidden = false), 1500); }
+    document.getElementById("composer").hidden = false;
+  };
   const author = document.getElementById("author");
   author.onclick = () => (document.getElementById("postas").hidden = false);
   document.querySelectorAll("#postas input").forEach((r) => r.addEventListener("change", () => {
@@ -27,7 +35,7 @@
   }));
   document.querySelector('[aria-label="Media"]').onclick = () => document.getElementById("file").click();
   document.getElementById("file").addEventListener("change", (e) => {
-    for (let i = 0; i < e.target.files.length - (MODE.drop ? 1 : 0); i++) { const img = document.createElement("img"); img.src = "data:image/gif;base64,R0lGODlhAQABAAAAACw="; img.width = 80; img.height = 80; img.className = "preview"; document.getElementById("previews").appendChild(img); }
+    for (let i = 0; i < e.target.files.length - (MODE.drop ? 1 : 0); i++) { const img = document.createElement("img"); img.src = URL.createObjectURL(e.target.files[i]); img.width = 80; img.height = 80; img.className = "preview"; document.getElementById("previews").appendChild(img); }
   });
   document.getElementById("post").onclick = async () => {
     await finalClick("linkedin", box.innerText, document.querySelectorAll(".preview").length, author.innerText);
