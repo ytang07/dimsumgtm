@@ -13,6 +13,7 @@ import { reportRoutes } from "./routes/reports";
 import { settingsRoutes } from "./routes/settings";
 import { jobRoutes } from "./routes/jobs";
 import { mediaRoutes } from "./routes/media";
+import { draftRoutes } from "./routes/drafts";
 import { tagNewPosts } from "./topics/tag";
 import { getSettings } from "./settings";
 import { tmpdir } from "node:os";
@@ -27,6 +28,7 @@ export interface AppDeps {
   browser: BrowserRuntime;
   connectors: Connector[];
   providerFor: ProviderFor;
+  postNow: (targetId: number) => Promise<void>;
 }
 
 export async function buildApp(deps: Partial<AppDeps>): Promise<FastifyInstance> {
@@ -54,6 +56,7 @@ export async function buildApp(deps: Partial<AppDeps>): Promise<FastifyInstance>
   if (db) await app.register(async (a) => topicRoutes(a, { db, providerFor }));
   if (db) await app.register(async (a) => settingsRoutes(a, { db }));
   if (db && config) await app.register(async (a) => mediaRoutes(a, { db, mediaDir: config.mediaDir }));
+  if (db) await app.register(async (a) => draftRoutes(a, { db, postNow: deps.postNow }));
   if (db && runs) await app.register(async (a) => runRoutes(a, { db, runs, config }));
   if (db && runs && providerFor) await app.register(async (a) => reportRoutes(a, { db, runs, providerFor }));
   if (db && runs && providerFor && browser && connectors) {
