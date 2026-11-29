@@ -54,11 +54,11 @@ export function checkTarget(site: Site, input: { caption: string; title?: string
   if (site === "linkedin") {
     const L = LIMITS.linkedin;
     if ([...caption].length > L.caption) p.push(`LinkedIn allows ${num(L.caption)} characters; this is ${num([...caption].length)}.`);
-    if ([images > 0, videos > 0, pdfs > 0].filter(Boolean).length > 1) p.push("LinkedIn takes images, one video or one PDF, not a mix.");
+    // The LinkedIn web composer (checked 2026-11-28) takes images or video, not documents.
+    if (pdfs) p.push("LinkedIn's composer doesn't take PDFs.");
+    else if (images && videos) p.push("LinkedIn takes images or one video, not both.");
     else if (videos > 1) p.push("LinkedIn allows one video.");
-    else if (pdfs > 1) p.push("LinkedIn allows one PDF.");
     else if (images > L.images) p.push(`LinkedIn allows up to ${L.images} images.`);
-    else if (pdfs === 1 && !input.title?.trim()) p.push("Add a title for the PDF.");
   }
   return p;
 }

@@ -1,0 +1,22 @@
+<!doctype html><html><head><title>X</title><script src="/common.js"></script></head><body>
+<a data-testid="AppTabBar_Profile_Link" href="/me">Profile</a>
+<div role="dialog">
+  <div data-testid="tweetTextarea_0" contenteditable="true" role="textbox" style="min-height:40px;border:1px solid #ccc"></div>
+  <input data-testid="fileInput" type="file" multiple accept="image/*,video/*">
+  <div data-testid="attachments"></div>
+  <button data-testid="tweetButton">Post</button>
+</div>
+<script>
+  const box = document.querySelector('[data-testid="tweetTextarea_0"]');
+  trimIfAsked(box);
+  document.querySelector('[data-testid="fileInput"]').addEventListener("change", (e) => {
+    const n = e.target.files.length - (MODE.drop ? 1 : 0);
+    const a = document.querySelector('[data-testid="attachments"]');
+    for (let i = 0; i < n; i++) { const d = document.createElement("div"); d.setAttribute("data-testid", "attachment"); d.innerHTML = '<img src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" width="50" height="50">'; a.appendChild(d); }
+  });
+  document.querySelector('[data-testid="tweetButton"]').addEventListener("click", async () => {
+    await finalClick("x", box.innerText, document.querySelectorAll('[data-testid="attachment"]').length);
+    if (MODE.noconfirm) return;
+    setTimeout(() => { const t = document.createElement("div"); t.setAttribute("data-testid", "toast"); t.innerHTML = 'Your post was sent. <a href="/me/status/1234567890">View</a>'; document.body.appendChild(t); }, 300);
+  });
+</script></body></html>

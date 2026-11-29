@@ -30,8 +30,8 @@ describe("checkTarget", () => {
     expect(checkTarget("instagram", { caption: "hi", media: [img, vid] })).toEqual([]);
   });
   it("LinkedIn", () => {
-    expect(checkTarget("linkedin", { caption: "hi", media: [pdf] })).toEqual(["Add a title for the PDF."]);
-    expect(checkTarget("linkedin", { caption: "hi", title: "Deck", media: [pdf, img] })).toEqual(["LinkedIn takes images, one video or one PDF, not a mix."]);
+    expect(checkTarget("linkedin", { caption: "hi", title: "Deck", media: [pdf] })).toEqual(["LinkedIn's composer doesn't take PDFs."]);
+    expect(checkTarget("linkedin", { caption: "hi", media: [vid, img] })).toEqual(["LinkedIn takes images or one video, not both."]);
     expect(checkTarget("linkedin", { caption: "a".repeat(3001), media: [] })).toEqual(["LinkedIn allows 3,000 characters; this is 3,001."]);
     expect(checkTarget("linkedin", { caption: "text only", media: [] })).toEqual([]);
     expect(checkTarget("linkedin", { caption: "hi", media: [vid, vid] })).toEqual(["LinkedIn allows one video."]);

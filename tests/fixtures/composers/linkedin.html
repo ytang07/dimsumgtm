@@ -1,0 +1,37 @@
+<!doctype html><html><head><title>LinkedIn</title><script src="/common.js"></script></head><body>
+<button id="start">Start a post</button>
+<div id="composer" hidden>
+  <button id="author" aria-label="Yujian Tang">Yujian Tang</button>
+  <div id="postas" hidden><p>Post as</p>
+    <div class="row"><div><p>Yujian Tang</p></div><div><input id="r1" type="radio" name="a" checked><label for="r1"></label></div></div>
+    <div class="row"><div><p>OSS4AI</p></div><div><input id="r2" type="radio" name="a"><label for="r2"></label></div></div>
+  </div>
+  <div role="textbox" contenteditable="true" class="ProseMirror" style="min-height:40px;border:1px solid #ccc"></div>
+  <button aria-label="Media">Media</button>
+  <input id="file" type="file" multiple accept="image/*,video/*" style="display:none">
+  <div id="previews"></div>
+  <button id="post">Post</button>
+</div>
+<script>
+  const box = document.querySelector('[role="textbox"]');
+  trimIfAsked(box);
+  // LinkedIn turns each line into a paragraph, which reads back as a blank line.
+  box.addEventListener("input", () => {});
+  document.getElementById("start").onclick = () => (document.getElementById("composer").hidden = false);
+  const author = document.getElementById("author");
+  author.onclick = () => (document.getElementById("postas").hidden = false);
+  document.querySelectorAll("#postas input").forEach((r) => r.addEventListener("change", () => {
+    const name = r.closest(".row").querySelector("p").innerText;
+    if (!MODE.stuck) { author.innerText = name; author.setAttribute("aria-label", name); }
+    document.getElementById("postas").hidden = true;
+  }));
+  document.querySelector('[aria-label="Media"]').onclick = () => document.getElementById("file").click();
+  document.getElementById("file").addEventListener("change", (e) => {
+    for (let i = 0; i < e.target.files.length - (MODE.drop ? 1 : 0); i++) { const img = document.createElement("img"); img.src = "data:image/gif;base64,R0lGODlhAQABAAAAACw="; img.width = 80; img.height = 80; img.className = "preview"; document.getElementById("previews").appendChild(img); }
+  });
+  document.getElementById("post").onclick = async () => {
+    await finalClick("linkedin", box.innerText, document.querySelectorAll(".preview").length, author.innerText);
+    if (MODE.noconfirm) return;
+    setTimeout(() => { const t = document.createElement("div"); t.setAttribute("role", "alert"); t.innerHTML = 'Post successful. <a href="/feed/update/urn:li:share:42/">View post</a>'; document.body.appendChild(t); }, 300);
+  };
+</script></body></html>

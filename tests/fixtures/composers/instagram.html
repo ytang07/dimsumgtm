@@ -1,0 +1,28 @@
+<!doctype html><html><head><title>Instagram</title><script src="/common.js"></script></head><body>
+<a href="#" id="create"><svg aria-label="New post" width="20" height="20"><rect width="20" height="20"/></svg></a>
+<div id="menu" hidden><span id="menupost">Post</span></div>
+<div role="dialog" id="dlg" hidden aria-label="Create new post"><h1 id="title">Create new post</h1><div id="body"></div></div>
+<input id="file" type="file" multiple style="display:none">
+<script>
+  const dlg = document.getElementById("dlg"), body = document.getElementById("body"), title = document.getElementById("title");
+  let count = 0;
+  document.getElementById("create").onclick = (e) => { e.preventDefault(); document.getElementById("menu").hidden = false; };
+  document.getElementById("menupost").onclick = () => { dlg.hidden = false; body.innerHTML = '<button id="sel">Select from computer</button>'; document.getElementById("sel").onclick = () => document.getElementById("file").click(); };
+  const next = (label, then) => { title.innerText = label; body.innerHTML = '<div role="button" id="next">Next</div>'; document.getElementById("next").onclick = then; };
+  document.getElementById("file").addEventListener("change", (e) => {
+    count = e.target.files.length - (MODE.drop ? 1 : 0);
+    next("Crop", () => next("Edit", caption));
+  });
+  function caption() {
+    title.innerText = "Create new post";
+    const dots = Array.from({ length: count }, () => '<div style="width:6px;height:6px;display:inline-block;background:#888"></div>').join("");
+    body.innerHTML = '<div role="button" id="share">Share</div><span>' + (MODE.otheraccount ? "someone.else" : "oss4") + '</span><div id="cap" contenteditable="true" role="textbox" aria-label="Add a caption..." style="min-height:40px;border:1px solid #ccc"></div><div id="dots">' + dots + '</div>';
+    const cap = document.getElementById("cap");
+    trimIfAsked(cap);
+    document.getElementById("share").onclick = async () => {
+      await finalClick("instagram", cap.innerText, count);
+      if (MODE.noconfirm) return;
+      setTimeout(() => { title.innerText = "Post shared"; body.innerHTML = "<p>Your post has been shared.</p>"; }, 300);
+    };
+  }
+</script></body></html>
