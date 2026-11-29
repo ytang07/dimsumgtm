@@ -20,6 +20,7 @@ export function fakeRuntime(): BrowserRuntime & { pages: number; closed: number 
         close: async () => void state.closed++,
         waitForLoadState: async () => {},
         bringToFront: async () => {},
+        screenshot: async () => Buffer.from(""),
       } as any;
     },
   } as any;

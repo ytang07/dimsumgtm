@@ -27,6 +27,27 @@ export interface Capability {
   allowTypeInto: string[];
 }
 
+export interface PublishCtx {
+  page: Page;
+  account: DiscoveredAccount;
+  media: { path: string; kind: "image" | "video" | "pdf" }[];
+  caption: string;
+  title?: string;
+  // Saves a screenshot and returns its path.
+  shoot(label: "before" | "after"): Promise<string | undefined>;
+  // Call right before the final Post/Share click. An error after this may mean it was published.
+  submitting(): void;
+  signal: AbortSignal;
+}
+
+// Drives a site's composer to publish exactly the approved content. Deterministic: never handed to the agent.
+export interface Publisher {
+  publish(ctx: PublishCtx): Promise<{ url?: string }>;
+}
+
+// Thrown when a poster stops before the final click, so nothing was published.
+export class PostAbort extends Error {}
+
 export interface Connector {
   id: string;
   name: string;
@@ -44,6 +65,7 @@ export interface Connector {
   };
   limits: { minDelayMs: number; maxPages: number; maxSteps: number; maxMinutes: number };
   capabilities: Record<string, Capability>;
+  publisher?: Publisher;
 }
 
 export function defineConnector(c: Connector): Connector {
