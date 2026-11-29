@@ -130,3 +130,52 @@ export const when = (t: number | null | undefined) =>
   t ? new Date(t).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "never";
 
 export const PLATFORM_NAMES: Record<string, string> = { instagram: "Instagram", tiktok: "TikTok", rednote: "Rednote", linkedin: "LinkedIn", x: "X" };
+
+export type TargetStatus = "pending" | "scheduled" | "posting" | "posted" | "failed" | "missed" | "unsure" | "canceled";
+export type PostSite = "x" | "linkedin" | "instagram";
+
+export interface MediaItem {
+  id: number;
+  kind: "image" | "video" | "pdf";
+  mime: string;
+  bytes: number;
+  name: string | null;
+}
+
+export interface Target {
+  id: number;
+  draftId: number;
+  accountId: number;
+  platform: PostSite;
+  handle: string;
+  accountKind: string;
+  scheduledAt: number;
+  captionOverride: string | null;
+  caption: string;
+  status: TargetStatus;
+  postUrl: string | null;
+  error: string | null;
+  screenshotBefore: string | null;
+  screenshotAfter: string | null;
+}
+
+export interface Draft {
+  id: number;
+  status: "draft" | "approved" | "canceled";
+  caption: string;
+  title: string | null;
+  media: MediaItem[];
+  targets: Target[];
+  approvedAt: number | null;
+  updatedAt: number;
+  problems?: { targetId: number; problems: string[] }[];
+}
+
+export const POST_SITE_NAMES: Record<PostSite, string> = { x: "X", linkedin: "LinkedIn", instagram: "Instagram" };
+
+export async function uploadMedia(file: File): Promise<MediaItem> {
+  const res = await fetch("/api/media", { method: "POST", headers: { "content-type": file.type || "application/octet-stream", "x-file-name": encodeURIComponent(file.name) }, body: file });
+  const data = await res.json().catch(() => null);
+  if (!res.ok) throw new ApiError(data?.error ?? `Upload failed (${res.status})`, res.status, data);
+  return data;
+}

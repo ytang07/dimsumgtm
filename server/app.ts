@@ -56,7 +56,7 @@ export async function buildApp(deps: Partial<AppDeps>): Promise<FastifyInstance>
   if (db) await app.register(async (a) => topicRoutes(a, { db, providerFor }));
   if (db) await app.register(async (a) => settingsRoutes(a, { db }));
   if (db && config) await app.register(async (a) => mediaRoutes(a, { db, mediaDir: config.mediaDir }));
-  if (db) await app.register(async (a) => draftRoutes(a, { db, postNow: deps.postNow }));
+  if (db) await app.register(async (a) => draftRoutes(a, { db, postNow: deps.postNow, artifactsDir: config?.artifactsDir }));
   if (db && runs) await app.register(async (a) => runRoutes(a, { db, runs, config }));
   if (db && runs && providerFor) await app.register(async (a) => reportRoutes(a, { db, runs, providerFor }));
   if (db && runs && providerFor && browser && connectors) {

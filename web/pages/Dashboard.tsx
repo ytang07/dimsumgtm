@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { api, PLATFORM_NAMES, when, type ConnectorInfo, type Model, type Overview, type Run, type SavedRequest } from "../api";
+import { api, PLATFORM_NAMES, POST_SITE_NAMES, when, type Target, type ConnectorInfo, type Model, type Overview, type Run, type SavedRequest } from "../api";
 import { ErrorNote, ModelSelect, PageHead, Status } from "../components/common";
 import { go, useApi } from "../hooks";
 
@@ -9,6 +9,9 @@ export function Dashboard() {
   const models = useApi<Model[]>("/api/models");
   const runs = useApi<Run[]>("/api/runs");
   const saved = useApi<SavedRequest[]>("/api/saved-requests");
+  const queue = useApi<Target[]>("/api/queue");
+  const nextPost = (queue.data ?? []).filter((t) => t.status === "scheduled").sort((a, b) => a.scheduledAt - b.scheduledAt)[0];
+  const needsYou = (queue.data ?? []).filter((t) => ["missed", "failed", "unsure"].includes(t.status)).length;
   const [modelId, setModelId] = useState<number | null>(null);
   const [request, setRequest] = useState("");
   const [query, setQuery] = useState("");
@@ -173,6 +176,22 @@ export function Dashboard() {
         )}
       </section>
 
+      )}
+
+      {(nextPost || needsYou > 0) && (
+        <section className="section">
+          <h2>Publishing</h2>
+          <p className="muted">
+            {nextPost && (
+              <>
+                Next post: {POST_SITE_NAMES[nextPost.platform]} ({nextPost.handle}),{" "}
+                {new Date(nextPost.scheduledAt).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" })}.{" "}
+              </>
+            )}
+            {needsYou > 0 && <>{needsYou} post{needsYou === 1 ? "" : "s"} need you. </>}
+            <a href="#/publish">Open Publish</a>
+          </p>
+        </section>
       )}
 
       {!(setup && !runs.data?.length) && (

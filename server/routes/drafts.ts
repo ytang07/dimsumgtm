@@ -1,3 +1,4 @@
+import { relative } from "node:path";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import type { Db } from "../db/client";
@@ -16,6 +17,8 @@ import {
   markTarget,
   rescheduleTarget,
   updateDraft,
+  type DraftView,
+  type TargetView,
 } from "../publish/drafts";
 
 const DraftBody = z.object({
@@ -27,12 +30,21 @@ const DraftBody = z.object({
 
 export interface DraftRouteDeps {
   db: Db;
+  artifactsDir?: string;
   // Set by the scheduler (Task 5): schedule a target for now and run a tick.
   postNow?: (targetId: number) => Promise<void>;
 }
 
-export async function draftRoutes(app: FastifyInstance, { db, postNow }: DraftRouteDeps) {
-  const withProblems = (id: number) => ({ ...getDraft(db, id)!, problems: draftProblems(db, id) });
+export async function draftRoutes(app: FastifyInstance, { db, postNow, artifactsDir }: DraftRouteDeps) {
+  // Screenshots are stored with absolute paths; the UI gets them under /api/artifacts.
+  const shot = (p: string | null) => {
+    if (!p || !artifactsDir) return null;
+    const rel = relative(artifactsDir, p);
+    return rel.startsWith("..") ? null : `/api/artifacts/${rel.split("/").map(encodeURIComponent).join("/")}`;
+  };
+  const viewT = (t: TargetView) => ({ ...t, screenshotBefore: shot(t.screenshotBefore), screenshotAfter: shot(t.screenshotAfter) });
+  const viewD = (d: DraftView) => ({ ...d, targets: d.targets.map(viewT) });
+  const withProblems = (id: number) => ({ ...viewD(getDraft(db, id)!), problems: draftProblems(db, id) });
   const fail = (reply: any, err: unknown) => {
     if (err instanceof DraftProblemsError) return reply.code(400).send({ error: err.message, problems: err.problems });
     if (err instanceof DraftLockedError) return reply.code(409).send({ error: err.message });
@@ -41,7 +53,7 @@ export async function draftRoutes(app: FastifyInstance, { db, postNow }: DraftRo
   };
   const idOf = (req: any) => Number(req.params.id);
 
-  app.get("/api/drafts", async () => listDrafts(db));
+  app.get("/api/drafts", async () => listDrafts(db).map(viewD));
   app.get<{ Params: { id: string } }>("/api/drafts/:id", async (req, reply) =>
     getDraft(db, idOf(req)) ? withProblems(idOf(req)) : reply.code(404).send({ error: "Not found" }),
   );
@@ -65,13 +77,13 @@ export async function draftRoutes(app: FastifyInstance, { db, postNow }: DraftRo
   });
   app.post<{ Params: { id: string } }>("/api/drafts/:id/approve", async (req, reply) => {
     try {
-      return approveDraft(db, idOf(req));
+      return viewD(approveDraft(db, idOf(req)));
     } catch (err) {
       return fail(reply, err);
     }
   });
 
-  app.get("/api/queue", async () => listQueue(db));
+  app.get("/api/queue", async () => listQueue(db).map(viewT));
   app.post<{ Params: { id: string } }>("/api/targets/:id/cancel", async (req, reply) => {
     try {
       cancelTarget(db, idOf(req));

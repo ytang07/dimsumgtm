@@ -1,6 +1,8 @@
 import { useHashRoute } from "./hooks";
 import { Connectors } from "./pages/Connectors";
 import { Dashboard } from "./pages/Dashboard";
+import { DraftEditor } from "./pages/DraftEditor";
+import { Publish } from "./pages/Publish";
 import { Models } from "./pages/Models";
 import { ReportView } from "./pages/ReportView";
 import { Reports } from "./pages/Reports";
@@ -13,6 +15,7 @@ const NAV = [
   ["dashboard", "Dashboard"],
   ["runs", "Runs"],
   ["reports", "Reports"],
+  ["publish", "Publish"],
   ["topics", "Topics"],
   ["connectors", "Connectors"],
   ["models", "Models"],
@@ -26,6 +29,9 @@ export function App() {
   else if (page === "runs") body = <Runs />;
   else if (page === "reports" && id) body = <ReportView id={Number(id)} />;
   else if (page === "reports") body = <Reports />;
+  else if (page === "publish" && id === "new") body = <DraftEditor key="new" id={null} />;
+  else if (page === "publish" && id) body = <DraftEditor key={id} id={Number(id)} />;
+  else if (page === "publish") body = <Publish />;
   else if (page === "topics") body = <Topics />;
   else if (page === "connectors") body = <Connectors />;
   else if (page === "models") body = <Models />;
