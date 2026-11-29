@@ -169,6 +169,35 @@ describe("connector routes", () => {
     expect(c.accounts.find((a: any) => a.id === acc)).toMatchObject({ loginId: null, signedIn: false });
   });
 
+  it("a login signed in as someone else lets go of the old account", async () => {
+    const { app, db, home } = await setup();
+    const one = addLogin(db, "li", "signed_in");
+    const old = addAccount(db, "li", "old", "personal", one);
+    const page = addAccount(db, "li", "page", "company_page", one);
+    FOUND.set(join(home, `profiles/li-${one}`), [{ externalId: "new", handle: "new", kind: "personal" }]);
+    const c = (await app.inject({ method: "POST", url: `/api/logins/${one}/check` })).json();
+    expect(c.accounts.find((a: any) => a.id === old)).toMatchObject({ loginId: null, signedIn: false });
+    // Page lists can come back short, so pages stay put.
+    expect(c.accounts.find((a: any) => a.id === page).loginId).toBe(one);
+    expect(c.accounts.find((a: any) => a.handle === "new").loginId).toBe(one);
+  });
+
+  it("refuses to remove a login that is posting or collecting", async () => {
+    const { app, db } = await setup();
+    const id = addLogin(db, "li", "signed_in");
+    const acc = addAccount(db, "li", "me", "personal", id);
+    const run = Number(db.prepare("insert into runs (job, status, started_at) values ('collect', 'running', 1)").run().lastInsertRowid);
+    db.prepare("insert into run_workers (run_id, account_id, label, status) values (?, ?, 'w', 'running')").run(run, acc);
+    const res = await app.inject({ method: "DELETE", url: `/api/logins/${id}` });
+    expect(res.statusCode).toBe(409);
+    expect(res.json().error).toBe("This login is posting or collecting right now. Remove it when that's done.");
+    expect((db.prepare("select count(*) n from logins where id = ?").get(id) as any).n).toBe(1);
+    db.prepare("update run_workers set status = 'done'").run();
+    const draft = Number(db.prepare("insert into drafts (caption) values ('x')").run().lastInsertRowid);
+    db.prepare("insert into draft_targets (draft_id, account_id, scheduled_at, status) values (?, ?, 1, 'posting')").run(draft, acc);
+    expect((await app.inject({ method: "DELETE", url: `/api/logins/${id}` })).statusCode).toBe(409);
+  });
+
   it("rejects a mode the connector doesn't support", async () => {
     const { app } = await setup();
     const res = await app.inject({ method: "PATCH", url: "/api/connectors/li", payload: { mode: "api" } });

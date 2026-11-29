@@ -27,8 +27,17 @@ export async function checkLogin(deps: LoginDeps, c: Connector, login: Login) {
     const check = await c.auth.checkSignedIn(page);
     let out = { attached: [] as number[], taken: [] as { handle: string; otherLabel: string }[] };
     if (check.signedIn) {
-      const found = c.auth.listAccounts ? await c.auth.listAccounts(page) : discoveredFrom(c, check);
-      out = attachAccounts(deps.db, login, found.length ? found : discoveredFrom(c, check));
+      const listed = c.auth.listAccounts ? await c.auth.listAccounts(page) : [];
+      const found = listed.length ? listed : discoveredFrom(c, check);
+      out = attachAccounts(deps.db, login, found);
+      // The window may now be signed in as someone else: let go of this login's other own accounts,
+      // so they aren't collected in the wrong session. Pages stay (page lists can come back short),
+      // and nothing is let go when the signed-in account couldn't be read.
+      if (listed.length || check.handle) {
+        const keep = new Set(found.map((a) => a.externalId));
+        const own = deps.db.prepare("select id, external_id from accounts where login_id = ? and kind != 'company_page'").all(login.id) as { id: number; external_id: string }[];
+        for (const a of own) if (!keep.has(a.external_id)) deps.db.prepare("update accounts set login_id = null where id = ?").run(a.id);
+      }
     }
     const next = setLoginStatus(deps.db, login.id, check.signedIn ? "signed_in" : "signed_out");
     if (check.signedIn && !out.attached.length && out.taken.length) {
@@ -136,6 +145,14 @@ export async function connectorRoutes(app: FastifyInstance, { db, browsers, home
   app.delete<{ Params: { id: string } }>("/api/logins/:id", async (req, reply) => {
     const found = loginOf(req.params.id);
     if (!found) return reply.code(404).send({ error: "Unknown login" });
+    // Closing its Chrome mid-post would leave the post unsure; mid-collection, half read.
+    const busy = db
+      .prepare(
+        `select (select count(*) from draft_targets t join accounts a on a.id = t.account_id where a.login_id = ? and t.status = 'posting')
+              + (select count(*) from run_workers w join accounts a on a.id = w.account_id where a.login_id = ? and w.status = 'running') n`,
+      )
+      .get(found.login.id, found.login.id) as { n: number };
+    if (busy.n) return reply.code(409).send({ error: "This login is posting or collecting right now. Remove it when that's done." });
     const removed = removeLogin(db, found.login.id)!;
     if (!removed.shared) {
       const dir = resolve(profilePath(home, found.login));
