@@ -65,7 +65,7 @@ export function StudioProject({ id }: { id: number }) {
       }
       const d = latest.current;
       if (!d) return;
-      const delay = WORKING_STATES.includes(d.state) ? POLL_MS : previewsPending(d) ? PREVIEW_POLL_MS : null;
+      const delay = WORKING_STATES.includes(d.state) || d.busy ? POLL_MS : previewsPending(d) ? PREVIEW_POLL_MS : null;
       if (delay != null) timer = setTimeout(run, delay);
     };
     void run();

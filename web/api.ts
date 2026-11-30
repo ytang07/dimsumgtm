@@ -247,7 +247,8 @@ export interface BrandKit {
   placement: { logo: "cover-closing" | "all" | "none"; headshot: "cover-closing" | "none"; handle: "cover-closing" | "all" };
   colorsSampled: boolean;
 }
-export interface StudioSettings { maxWordsPerSlide: number; slideCount: { min: number; max: number }; defaultPresets: PresetId[] }
+export interface Motion { speed: "slow" | "normal" | "fast"; entrance: "fade" | "rise" | "none"; transition: "fade" | "slide" | "none"; emphasis: boolean }
+export interface StudioSettings { maxWordsPerSlide: number; slideCount: { min: number; max: number }; defaultPresets: PresetId[]; motion: Motion }
 export interface Rule { id: number; text: string; status: "active" | "replaced" | "deleted"; replacedBy: number | null; projectId: number | null; checkin: number | null; createdAt: number }
 export interface AssetMeta { id: number; mime: string; name: string | null }
 export interface StyleSnapshot {
@@ -280,11 +281,12 @@ export interface Project {
   contextNote: string | null;
   chosenAngle: Angle | null;
   usage: { inputTokens: number; outputTokens: number };
+  animate: boolean;
   createdAt: number;
   updatedAt: number;
 }
-export interface Output { id: number; preset: PresetId; kind: "png" | "pdf" | "preview"; slideN: number | null; createdAt: number }
-export interface ProjectDetail extends Project { slides: Slide[]; outputs: Output[] }
+export interface Output { id: number; preset: PresetId; kind: "png" | "pdf" | "preview" | "mp4" | "gif"; slideN: number | null; note: string | null; createdAt: number }
+export interface ProjectDetail extends Project { busy: boolean; slides: Slide[]; outputs: Output[] }
 export interface GlossedPassage extends Passage { gloss: string | null }
 // What the editor sends back: `n` is the slide's number before the edit, null for a new slide.
 export interface SlideEdit { n: number | null; layout: LayoutId; slots: Record<string, unknown>; figureImageId: number | null; take: string | null; claims: Pick<Claim, "text" | "kind" | "passageIds">[] }

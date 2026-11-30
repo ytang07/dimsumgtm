@@ -1,6 +1,10 @@
 import { useState } from "react";
-import { api, type PresetId, type StyleSnapshot } from "../../api";
+import { api, type Motion, type PresetId, type StyleSnapshot } from "../../api";
 import { ErrorNote, useFlash } from "../common";
+
+const SPEEDS: [Motion["speed"], string][] = [["slow", "Slow"], ["normal", "Normal"], ["fast", "Fast"]];
+const ENTRANCES: [Motion["entrance"], string][] = [["rise", "Rise and fade in"], ["fade", "Fade in"], ["none", "No entrance"]];
+const TRANSITIONS: [Motion["transition"], string][] = [["fade", "Fade"], ["slide", "Slide"], ["none", "Cut"]];
 
 const PRESETS: [PresetId, string][] = [["carousel-4x5", "Carousel (4:5)"], ["square", "Square"], ["landscape", "Landscape"]];
 
@@ -9,6 +13,8 @@ export function StyleSettings({ style, reload }: { style: StyleSnapshot; reload:
   const [min, setMin] = useState(String(style.settings.slideCount.min));
   const [max, setMax] = useState(String(style.settings.slideCount.max));
   const [presets, setPresets] = useState<PresetId[]>(style.settings.defaultPresets);
+  const [motion, setMotion] = useState<Motion>(style.settings.motion);
+  const setM = (p: Partial<Motion>) => setMotion((m) => ({ ...m, ...p }));
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const flash = useFlash();
@@ -22,7 +28,7 @@ export function StyleSettings({ style, reload }: { style: StyleSnapshot; reload:
     if (!presets.length) return setError("Pick at least one size.");
     setBusy(true);
     try {
-      await api.put("/api/studio/style", { settings: { maxWordsPerSlide: w, slideCount: { min: lo, max: hi }, defaultPresets: presets } });
+      await api.put("/api/studio/style", { settings: { maxWordsPerSlide: w, slideCount: { min: lo, max: hi }, defaultPresets: presets, motion } });
       flash.ok("Settings saved.");
       await reload();
     } catch (e) {
@@ -61,6 +67,33 @@ export function StyleSettings({ style, reload }: { style: StyleSnapshot; reload:
             </label>
           ))}
         </div>
+      </fieldset>
+      <fieldset className="editor">
+        <legend className="faint">Animation (MP4 and GIF)</legend>
+        <div className="row">
+          <label className="field">
+            Speed
+            <select value={motion.speed} onChange={(e) => setM({ speed: e.target.value as Motion["speed"] })}>
+              {SPEEDS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+            </select>
+          </label>
+          <label className="field">
+            Text enters with
+            <select value={motion.entrance} onChange={(e) => setM({ entrance: e.target.value as Motion["entrance"] })}>
+              {ENTRANCES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+            </select>
+          </label>
+          <label className="field">
+            Between slides
+            <select value={motion.transition} onChange={(e) => setM({ transition: e.target.value as Motion["transition"] })}>
+              {TRANSITIONS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+            </select>
+          </label>
+        </div>
+        <label className="check">
+          <input type="checkbox" checked={motion.emphasis} onChange={(e) => setM({ emphasis: e.target.checked })} />
+          Key numbers pop in (zoom)
+        </label>
       </fieldset>
       <div className="row">
         <button type="button" className="primary" disabled={busy} onClick={() => void save()}>Save settings</button>
