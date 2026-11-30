@@ -10,7 +10,8 @@ import { useBrandFonts } from "../fonts";
 import type { SlideProps } from "../Slide";
 import { body, headline } from "../styles";
 import { themeVars } from "../theme";
-import { DiagramScene } from "./Diagram";
+import { DeckClosing, DeckCover } from "./DeckParts";
+import { DiagramScene, SCENE_TEXT } from "./Diagram";
 import { diagramTiming } from "./timing";
 
 export type DiagramVideoProps = {
@@ -20,8 +21,9 @@ export type DiagramVideoProps = {
   motion: Motion;
   fps: number;
   outro: boolean;
-  // Render diagram `still.index` at its finished state (for review and check-in 3) instead of playing.
-  still?: { index: number };
+  // A still instead of playing: diagram `still.index` finished ("final"), or one slide of its post (cover, the end of a step, closing).
+  still?: { index: number; part?: "final" | "cover" | "step" | "closing"; step?: number };
+  credits?: string | null;
 };
 
 export const diagramMetadata = ({ diagrams, motion, fps, outro, preset, still }: DiagramVideoProps) => ({
@@ -48,18 +50,27 @@ function Outro({ brand, s }: { brand: SlideProps["brand"]; s: number }) {
 }
 
 // The animated-diagram video: each diagram builds up step by step, joined by the style guide's transition, then a short brand outro.
-export function DiagramVideo({ diagrams, brand, preset, motion, fps, outro, still }: DiagramVideoProps) {
+export function DiagramVideo({ diagrams, brand, preset, motion, fps, outro, still, credits }: DiagramVideoProps) {
   const fonts = useBrandFonts(brand.kit.fonts, brand.fontUrls);
   const s = Math.min(preset.width, preset.height) / 1080;
   const timing = diagramTiming(diagrams.map((x) => x.d), motion, fps, outro);
   const presentation = motion.transition === "slide" ? slideIn({ direction: "from-right" }) : fade();
   const transition = timing.transition ? <TransitionSeries.Transition presentation={presentation} timing={linearTiming({ durationInFrames: timing.transition })} /> : null;
-  const scene = (i: number, at?: number) => <DiagramScene {...diagrams[i]} timing={timing.diagrams[i]} motion={motion} s={s} size={preset} at={at} />;
+  const scene = (i: number, at?: number, text = SCENE_TEXT.video) => <DiagramScene {...diagrams[i]} timing={timing.diagrams[i]} motion={motion} s={s} size={preset} at={at} text={text} />;
+  // The last frame of step `k`: its boxes are in, it's highlighted, earlier steps are dimmed.
+  const endOfStep = (i: number, k: number) => timing.diagrams[i].title + timing.diagrams[i].steps.slice(0, k + 1).reduce((a, b) => a + b, 0) - 1;
+  const stillPart = (st: NonNullable<DiagramVideoProps["still"]>) => {
+    const x = diagrams[st.index];
+    if (st.part === "cover") return <DeckCover d={x.d} brand={brand} s={s} note={x.note} />;
+    if (st.part === "closing") return <DeckClosing d={x.d} brand={brand} s={s} credits={credits ?? null} />;
+    if (st.part === "step") return scene(st.index, endOfStep(st.index, st.step ?? 0), SCENE_TEXT.slide);
+    return scene(st.index, timing.diagrams[st.index].length - 1);
+  };
 
   return (
     <AbsoluteFill style={{ ...themeVars(brand.kit, fonts), background: "var(--surface)" }}>
       {still ? (
-        scene(still.index, timing.diagrams[still.index].length - 1)
+        stillPart(still)
       ) : (
         <TransitionSeries>
           {diagrams.map((x, i) => (

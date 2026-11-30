@@ -45,7 +45,11 @@ function along(points: [number, number][], q: number): [number, number] {
  * One diagram's part of the video: a title card, then its steps building the diagram up, then a hold on all of it.
  * `at` overrides the frame, so a still of the finished diagram can be taken.
  */
-export function DiagramScene(props: { d: Diagram; laid: Laid; note: string | null; timing: DiagramTiming; motion: Motion; s: number; size: { width: number; height: number }; at?: number }) {
+// Text sizes (px at 1080 wide): the video's, and a slide's, where the diagram matters more than the words.
+export const SCENE_TEXT = { video: { title: 44, caption: 38 }, slide: { title: 56, caption: 32 } };
+
+export function DiagramScene(props: { d: Diagram; laid: Laid; note: string | null; timing: DiagramTiming; motion: Motion; s: number; size: { width: number; height: number }; at?: number; text?: { title: number; caption: number } }) {
+  const text = props.text ?? SCENE_TEXT.video;
   const { d, laid, timing, motion, s, size } = props;
   const current = useCurrentFrame();
   const frame = props.at ?? current;
@@ -77,7 +81,7 @@ export function DiagramScene(props: { d: Diagram; laid: Laid; note: string | nul
     <AbsoluteFill style={{ background: "var(--surface)", "--fg": "var(--text)", "--fg-muted": "var(--muted)" } as CSSProperties}>
       <div style={{ position: "absolute", left: 88 * s, right: 88 * s, top: 56 * s, height: 80 * s, display: "flex", alignItems: "center", gap: 20 * s }}>
         <div style={{ width: 14 * s, height: 56 * s, borderRadius: 7 * s, background: "var(--accent)" }} />
-        <div style={{ ...headline, fontSize: 44 * s }}>{d.title}</div>
+        <div style={{ ...headline, fontSize: text.title * s }}>{d.title}</div>
       </div>
 
       {laid.groups.map((g) => {
@@ -154,7 +158,7 @@ export function DiagramScene(props: { d: Diagram; laid: Laid; note: string | nul
 
       <div style={{ position: "absolute", left: 0, right: 0, bottom: 0, height: 220 * s, background: "var(--take-bg)", borderTop: `${8 * s}px solid var(--accent)`, padding: `${28 * s}px ${88 * s}px`, display: "flex", flexDirection: "column", gap: 10 * s, boxSizing: "border-box" }}>
         {!holding ? <div style={{ ...label(s), color: "var(--primary)" }}>{`${step + 1} / ${d.steps.length}`}</div> : null}
-        <div style={{ ...body, fontSize: 38 * s, lineHeight: 1.3 }}>{caption}</div>
+        <div style={{ ...body, fontSize: text.caption * s, lineHeight: 1.3 }}>{caption}</div>
       </div>
     </AbsoluteFill>
   );

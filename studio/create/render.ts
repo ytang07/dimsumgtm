@@ -145,7 +145,9 @@ export const renderInfographic: InfographicFn = (input) =>
 
 export type DiagramInput = Pick<RenderInput, "kit" | "preset" | "outDir" | "resolveAsset"> & { diagrams: Diagram[]; notes: (string | null)[]; motion: Motion };
 export type DiagramVideoResult = { mp4: string; gif: string | null; gifNote: string | null; frames: number };
-export type DiagramVideoFn = (input: DiagramInput & { onProgress?: (share: number) => void; gif: boolean }, gifLimit?: number) => Promise<DiagramVideoResult>;
+export type DiagramVideoFn = (input: DiagramInput & { onProgress?: (share: number) => void; gif: boolean; name?: string }, gifLimit?: number) => Promise<DiagramVideoResult>;
+export type DiagramDeckInput = Pick<RenderInput, "kit" | "preset" | "outDir" | "resolveAsset"> & { diagram: Diagram; note: string | null; credits: string | null; motion: Motion };
+export type DiagramDeckFn = (input: DiagramDeckInput) => Promise<string[]>;
 export type DiagramStillsFn = (input: DiagramInput) => Promise<string[]>;
 
 export const MP4_FPS = 30;
@@ -157,7 +159,7 @@ export const GIF_LIMIT = 15 * 1024 * 1024;
 const MP4_SHARE = 0.8;
 
 // The diagrams laid out for this preset's frame, with what the brand needs, as DiagramVideo props.
-async function videoProps(input: DiagramInput, brand: SlideProps["brand"], extra: Pick<DiagramVideoProps, "fps" | "outro" | "still">, only?: number[]): Promise<DiagramVideoProps> {
+async function videoProps(input: DiagramInput, brand: SlideProps["brand"], extra: Pick<DiagramVideoProps, "fps" | "outro" | "still" | "credits">, only?: number[]): Promise<DiagramVideoProps> {
   const size = { width: PRESETS[input.preset].width, height: PRESETS[input.preset].height };
   const picked = (only ?? input.diagrams.map((_, i) => i)).map((i) => ({ d: input.diagrams[i], note: input.notes[i] ?? null }));
   const diagrams = await Promise.all(picked.map(async (x) => ({ ...x, laid: await layoutDiagram(x.d, size) })));
@@ -179,14 +181,14 @@ export const renderDiagramVideo: DiagramVideoFn = (input, gifLimit = GIF_LIMIT) 
       const inputProps = props as unknown as Record<string, unknown>;
       return { inputProps, composition: await selectComposition({ serveUrl, id: "DiagramVideo", inputProps, puppeteerInstance: browser }) };
     };
-    const mp4 = join(input.outDir, `${input.preset}.mp4`);
+    const mp4 = join(input.outDir, `${input.name ?? input.preset}.mp4`);
     const video = await media(await videoProps(input, brand, { fps: MP4_FPS, outro: true }));
     await renderMedia({ ...video, serveUrl, codec: "h264", outputLocation: mp4, puppeteerInstance: browser, onProgress: report(0, input.gif ? MP4_SHARE : 1) });
 
     let gif: string | null = null;
     let size = 0;
     if (input.gif && input.diagrams.length) {
-      gif = join(input.outDir, `${input.preset}.gif`);
+      gif = join(input.outDir, `${input.name ?? input.preset}.gif`);
       const loop = await media(await videoProps(input, brand, { fps: GIF_FPS, outro: false }, [0]));
       const width = PRESETS[input.preset].width;
       for (const [k, w] of GIF_WIDTHS.entries()) {
@@ -214,6 +216,23 @@ export const renderDiagramStills: DiagramStillsFn = (input) =>
       const inputProps = props as unknown as Record<string, unknown>;
       const composition = await selectComposition({ serveUrl, id: "DiagramVideo", inputProps, puppeteerInstance: browser });
       const output = join(input.outDir, `${input.preset}-diagram-${d.n}.png`);
+      await renderStill({ composition, serveUrl, inputProps, output, frame: 0, imageFormat: "png", puppeteerInstance: browser });
+      out.push(output);
+    }
+    return out;
+  });
+
+/** A diagram's post at one size: its cover, one slide per step building it up, and its closing, as `<preset>-diagram-<n>-<i>.png`. */
+export const renderDiagramDeck: DiagramDeckFn = (input) =>
+  withSlides({ ...input, slides: [], resolveImage: noFigures }, async ({ serveUrl, browser, brand }) => {
+    const base = { diagrams: [input.diagram], notes: [input.note], kit: input.kit, preset: input.preset, outDir: input.outDir, motion: input.motion, resolveAsset: input.resolveAsset };
+    const parts: NonNullable<DiagramVideoProps["still"]>[] = [{ index: 0, part: "cover" }, ...input.diagram.steps.map((_, k) => ({ index: 0, part: "step" as const, step: k })), { index: 0, part: "closing" }];
+    const out: string[] = [];
+    for (const [i, still] of parts.entries()) {
+      const props = await videoProps(base, brand, { fps: MP4_FPS, outro: false, still, credits: input.credits });
+      const inputProps = props as unknown as Record<string, unknown>;
+      const composition = await selectComposition({ serveUrl, id: "DiagramVideo", inputProps, puppeteerInstance: browser });
+      const output = join(input.outDir, `${input.preset}-diagram-${input.diagram.n}-${i + 1}.png`);
       await renderStill({ composition, serveUrl, inputProps, output, frame: 0, imageFormat: "png", puppeteerInstance: browser });
       out.push(output);
     }

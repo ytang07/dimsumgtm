@@ -6,7 +6,7 @@ import sharp from "sharp";
 import { openBrowser, renderStill, selectComposition } from "@remotion/renderer";
 import { beforeAll, describe, expect, it } from "vitest";
 import { layoutDiagram } from "../../studio/create/layout";
-import { getBundle, renderDiagramStills, renderDiagramVideo } from "../../studio/create/render";
+import { getBundle, renderDiagramDeck, renderDiagramStills, renderDiagramVideo } from "../../studio/create/render";
 import { DEFAULT_KIT, DEFAULT_MOTION } from "../../studio/style/store";
 import { diagramTiming } from "../../studio/templates/diagram/timing";
 import type { Diagram } from "../../studio/types";
@@ -102,6 +102,39 @@ describe("rendering diagrams", () => {
       }
       expect(differs, n.id).toBe(true);
     }
+  }, 300_000);
+
+  it("renders a diagram's post: a cover with the face, one slide per step building up, and a closing", async () => {
+    const face = join(outDir, "face.png");
+    await sharp({ create: { width: 300, height: 300, channels: 3, background: { r: 230, g: 20, b: 120 } } }).png().toFile(face);
+    const paths = await renderDiagramDeck({ diagram: loop, note: null, credits: "Sources: ReAct — Yao et al.", kit: { ...DEFAULT_KIT, handles: ["@yujian"], headshotAssetId: 5 }, preset: "carousel-4x5", outDir: join(outDir, "deck"), motion: DEFAULT_MOTION, resolveAsset: (id) => (id === 5 ? face : noAssets(id)) });
+    expect(paths.map((p) => p.split("/").pop())).toEqual(["carousel-4x5-diagram-1-1.png", "carousel-4x5-diagram-1-2.png", "carousel-4x5-diagram-1-3.png", "carousel-4x5-diagram-1-4.png"]);
+    for (const p of paths) expect(await sharp(p).metadata()).toMatchObject({ width: 1080, height: 1350 });
+
+    const pixels = async (path: string) => sharp(path).raw().toBuffer({ resolveWithObject: true });
+    const magenta = async (path: string) => {
+      const { data, info } = await pixels(path);
+      let k = 0;
+      for (let i = 0; i < data.length; i += info.channels) if (Math.abs(data[i] - 230) < 12 && data[i + 1] < 40 && Math.abs(data[i + 2] - 120) < 12) k++;
+      return k / (info.width * info.height);
+    };
+    expect(await magenta(paths[0])).toBeGreaterThan(0.05);
+
+    // Step 1 shows its boxes (Question, Thought); step 2's (Action, Observation) come in on the next slide.
+    const laid = await layoutDiagram(loop, { width: 1080, height: 1350 });
+    const drawn = async (path: string, id: string) => {
+      const { data, info } = await pixels(path);
+      const n = laid.nodes[loop.nodes.findIndex((x) => x.id === id)];
+      const bg = [data[(10 * info.width + 10) * info.channels], data[(10 * info.width + 10) * info.channels + 1], data[(10 * info.width + 10) * info.channels + 2]];
+      let differs = false;
+      for (let x = Math.round(n.x + 4); x < n.x + n.w - 4 && !differs; x += 3) {
+        const i = (Math.round(n.y + n.h / 2) * info.width + x) * info.channels;
+        differs = Math.abs(data[i] - bg[0]) + Math.abs(data[i + 1] - bg[1]) + Math.abs(data[i + 2] - bg[2]) > 30;
+      }
+      return differs;
+    };
+    expect([await drawn(paths[1], "q"), await drawn(paths[1], "t"), await drawn(paths[1], "a"), await drawn(paths[1], "o")]).toEqual([true, true, false, false]);
+    expect([await drawn(paths[2], "a"), await drawn(paths[2], "o")]).toEqual([true, true]);
   }, 300_000);
 
   it("keeps a GIF that's still too big after the smaller size, with a note", async () => {
