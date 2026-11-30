@@ -422,7 +422,7 @@ describe("what the visual checks are told", () => {
       expect(sys, tool).toContain("Tints of the brand colors");
       expect(sys, tool).toContain("photos");
     }
-    expect(reqsFor(t.provider, "review_diagrams")[0].system).toContain("Yujian's writing rules apply to the carousel's text, not to diagrams");
+    expect(reqsFor(t.provider, "review_diagrams")[0].system).toContain("Rules about the carousel's wording don't apply to diagrams; rules about animations do");
   });
 });
 

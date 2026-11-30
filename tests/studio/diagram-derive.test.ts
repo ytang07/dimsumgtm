@@ -99,6 +99,17 @@ describe("deriveDiagrams", () => {
   });
 });
 
+describe("style rules", () => {
+  it("planning and writing diagrams both follow the style guide, including how animations tell their story", async () => {
+    const rule = "Animations: show why the problem matters, ask one clear question, reveal evidence, then answer it before the next question.";
+    const ruled = { ...ctx, rules: [{ id: 1, text: rule, status: "active" as const, replacedBy: null, projectId: null, checkin: null, createdAt: 0 }] };
+    const provider = scriptedProvider([[plan([{ title: "The ReAct loop", sourceImageId: null, focus: "f" }])], [call("write_diagram", loop())]]);
+    await deriveDiagrams(provider, ruled, slides, images, null, true);
+    expect(provider.requests[0].system).toContain(rule);
+    expect(provider.requests[1].system).toContain(rule);
+  });
+});
+
 describe("reviseDiagram", () => {
   it("rewrites one diagram from problems and keeps its number and source", async () => {
     const provider = scriptedProvider([[call("write_diagram", loop({ title: "ReAct, simpler" }))]]);

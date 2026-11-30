@@ -207,7 +207,7 @@ export async function reviewDiagrams(
         "For a redraw, list boxes the original has that the redraw misses, boxes the redraw has that the original doesn't, and arrows that point the wrong way or connect the wrong boxes.",
         "For every diagram, list labels that are hard to read, crowded or overlapping parts, and colors outside the brand.",
         COLOR_NOTE,
-        "Yujian's writing rules apply to the carousel's text, not to diagrams: judge only the rules about how things look.",
+        "Rules about the carousel's wording don't apply to diagrams; rules about animations do, including how the steps tell their story.",
       ].join("\n"),
       user: [`Yujian's style rules:\n${rulesText(rules)}`, "", `Brand colors: ${Object.entries(kit.colors).map(([r, hex]) => `${r} ${hex}`).join(", ")}`, "", `Diagrams:\n${JSON.stringify(spec, null, 1)}`].join("\n"),
       parts,

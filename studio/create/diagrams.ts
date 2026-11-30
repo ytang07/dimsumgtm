@@ -193,6 +193,8 @@ export async function deriveDiagrams(provider: ModelProvider, ctx: ScriptCtx, sl
       "You pick the diagrams for a short video that explains how the material in Yujian's carousel works: 1 to 3, one per distinct mechanism.",
       "Prefer redrawing a source figure that shows a structure (an architecture, a pipeline, a loop). Build a flow from the text when no figure shows the mechanism.",
       "Never pick a chart or results table to redraw.",
+      "Yujian's style rules (follow the ones about animations when choosing and ordering the diagrams):",
+      rulesText(ctx.rules),
     ].join("\n"),
     user: [
       `Sources:\n\n${ctx.sourceText}`,
