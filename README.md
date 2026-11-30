@@ -63,4 +63,4 @@ Phase 1 makes PNG and PDF only.
 
 `npm test` runs the suite. It needs Chrome, which it runs headless. `npm run typecheck` and `npm run build` should pass before committing. The design is in `docs/superpowers/specs/`, and the build plan is in `docs/superpowers/plans/`.
 
-Not built yet: desktop-control mode (phase 3), and the rest of the content pipeline: animation (MP4/GIF), Rednote video sources, Chinese translation, voiceover and scheduled posting (phase 4).
+Not built yet: desktop-control mode (phase 3), and the rest of the content pipeline: animation (MP4/GIF), Rednote video sources, Chinese translation and voiceover (phase 4).
