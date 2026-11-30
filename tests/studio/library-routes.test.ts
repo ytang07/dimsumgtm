@@ -151,7 +151,7 @@ describe("library routes", () => {
     db.prepare("insert into studio_project_sources (project_id, source_id) values (?, ?)").run(pid, id);
     const del = await app.inject({ method: "DELETE", url: `/api/studio/sources/${id}` });
     expect(del.statusCode).toBe(409);
-    expect(del.json().projects).toEqual(["Launch"]);
+    expect(del.json()).toEqual({ error: "In use by Launch. Projects keep the passages they cite, so this source stays while those projects exist.", projects: ["Launch"] });
     db.prepare("delete from studio_projects").run();
     expect((await app.inject({ method: "DELETE", url: `/api/studio/sources/${id}` })).json()).toEqual({ ok: true });
     expect((await app.inject({ url: `/api/studio/sources/${id}` })).statusCode).toBe(404);

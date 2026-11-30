@@ -84,7 +84,7 @@ export async function studioRoutes(app: FastifyInstance, deps: StudioDeps) {
     if (!getSource(db, id)) return reply.code(404).send({ error: "Not found" });
     if (isReading(id)) return reply.code(409).send({ error: "This source is still being read.", projects: [] });
     const res = deleteSource(db, id, studioPaths(config.studioDir).sources);
-    if (!res.ok) return reply.code(409).send({ error: `In use by ${res.projects.join(", ")}. Remove it from those projects first.`, projects: res.projects });
+    if (!res.ok) return reply.code(409).send({ error: `In use by ${res.projects.join(", ")}. Projects keep the passages they cite, so this source stays while those projects exist.`, projects: res.projects });
     return { ok: true };
   });
 

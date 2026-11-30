@@ -22,12 +22,21 @@ export function Library() {
   const statusKey = list.map((s) => `${s.id}:${s.status}`).join(",");
   const detail = useApi<Detail>(selected ? `/api/studio/sources/${selected}` : null, [selected, statusKey]);
 
-  // Poll every 2 s until nothing is still being read.
+  // Poll every 2 s until nothing is still being read; each poll schedules the next, so a failed reload doesn't stop it.
   useEffect(() => {
     if (!reading) return;
-    const t = setTimeout(() => void sources.reload(), 2000);
-    return () => clearTimeout(t);
-  }, [reading, sources.data]);
+    let alive = true;
+    let t: ReturnType<typeof setTimeout>;
+    const tick = async () => {
+      await sources.reload();
+      if (alive) t = setTimeout(tick, 2000);
+    };
+    t = setTimeout(tick, 2000);
+    return () => {
+      alive = false;
+      clearTimeout(t);
+    };
+  }, [reading, sources.reload]);
 
   const run = async (label: string, fn: () => Promise<void>) => {
     setError(null);
