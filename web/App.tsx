@@ -3,12 +3,15 @@ import { Connectors } from "./pages/Connectors";
 import { Dashboard } from "./pages/Dashboard";
 import { DraftEditor } from "./pages/DraftEditor";
 import { Publish } from "./pages/Publish";
+import { Library } from "./pages/Library";
 import { Models } from "./pages/Models";
 import { ReportView } from "./pages/ReportView";
 import { Reports } from "./pages/Reports";
 import { Runs } from "./pages/Runs";
 import { RunView } from "./pages/RunView";
 import { Settings } from "./pages/Settings";
+import { Studio } from "./pages/Studio";
+import { StyleGuide } from "./pages/StyleGuide";
 import { Topics } from "./pages/Topics";
 
 const NAV = [
@@ -16,6 +19,9 @@ const NAV = [
   ["runs", "Runs"],
   ["reports", "Reports"],
   ["publish", "Publish"],
+  ["library", "Library"],
+  ["studio", "Studio"],
+  ["style", "Style guide"],
   ["topics", "Topics"],
   ["connectors", "Connectors"],
   ["models", "Models"],
@@ -32,6 +38,9 @@ export function App() {
   else if (page === "publish" && id === "new") body = <DraftEditor key="new" id={null} />;
   else if (page === "publish" && id) body = <DraftEditor key={id} id={Number(id)} />;
   else if (page === "publish") body = <Publish />;
+  else if (page === "library") body = <Library />;
+  else if (page === "studio") body = <Studio />;
+  else if (page === "style") body = <StyleGuide />;
   else if (page === "topics") body = <Topics />;
   else if (page === "connectors") body = <Connectors />;
   else if (page === "models") body = <Models />;

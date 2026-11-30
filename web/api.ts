@@ -192,3 +192,56 @@ export async function uploadMedia(file: File): Promise<MediaItem> {
   if (!res.ok) throw new ApiError(data?.error ?? `Upload failed (${res.status})`, res.status, data);
   return data;
 }
+
+// Raw-body upload, like media: the file is the body, its name travels in a header.
+export async function uploadFile<T>(url: string, file: File): Promise<T> {
+  const res = await fetch(url, { method: "POST", headers: { "content-type": file.type || "application/octet-stream", "x-file-name": encodeURIComponent(file.name) }, body: file });
+  const data = await res.json().catch(() => null);
+  if (!res.ok) throw new ApiError(data?.error ?? `Upload failed (${res.status})`, res.status, data);
+  return data as T;
+}
+
+// Studio: mirrors studio/types.ts and studio/style/store.ts.
+export type SourceKind = "blog" | "arxiv" | "file";
+export type SourceStatus = "reading" | "ready" | "failed";
+export interface Source {
+  id: number;
+  kind: SourceKind;
+  origin: string;
+  title: string;
+  authors: string[];
+  publishedAt: number | null;
+  mine: boolean;
+  status: SourceStatus;
+  error: string | null;
+  addedAt: number;
+  readAt: number | null;
+}
+export interface Passage { id: number; sourceId: number; n: number; section: string | null; text: string }
+export interface SourceImage { id: number; sourceId: number; n: number; width: number; height: number; caption: string | null; description: string | null; slideWorthy: boolean }
+export interface SourceDetail extends Source { passages: Passage[]; images: SourceImage[] }
+
+export type PresetId = "carousel-4x5" | "square" | "landscape";
+export type ColorRole = "primary" | "accent" | "surface" | "text" | "muted";
+export const COLOR_ROLES: ColorRole[] = ["primary", "accent", "surface", "text", "muted"];
+export const BUILTIN_FONTS = ["Inter", "Poppins", "Space Grotesk", "DM Serif Display", "Source Serif 4"] as const;
+export type FontChoice = { builtin: (typeof BUILTIN_FONTS)[number] } | { assetId: number };
+export interface BrandKit {
+  colors: Record<ColorRole, string>;
+  fonts: { heading: FontChoice; body: FontChoice };
+  handles: string[];
+  logoAssetId: number | null;
+  headshotAssetId: number | null;
+  ownDomains: string[];
+  placement: { logo: "cover-closing" | "all" | "none"; headshot: "cover-closing" | "none"; handle: "cover-closing" | "all" };
+  colorsSampled: boolean;
+}
+export interface StudioSettings { maxWordsPerSlide: number; slideCount: { min: number; max: number }; defaultPresets: PresetId[] }
+export interface Rule { id: number; text: string; status: "active" | "replaced" | "deleted"; replacedBy: number | null; projectId: number | null; checkin: number | null; createdAt: number }
+export interface AssetMeta { id: number; mime: string; name: string | null }
+export interface StyleSnapshot {
+  kit: BrandKit;
+  settings: StudioSettings;
+  rules: Rule[];
+  assets: { logo?: AssetMeta; headshot?: AssetMeta; fonts: AssetMeta[] };
+}
