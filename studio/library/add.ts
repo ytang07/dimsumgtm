@@ -9,6 +9,7 @@ import { readBlog } from "./blog";
 import { describeImages } from "./describe";
 import { ReadError } from "./errors";
 import { readUpload } from "./file";
+import { getBrand } from "../style/store";
 import { createSource, failSource, getImages, getSource, storeRead } from "./store";
 
 // RenderFn is declared in Task 9 with the renderer.
@@ -26,11 +27,7 @@ const inflight = new Map<number, Promise<void>>();
 export const isReading = (id: number) => inflight.has(id);
 export const whenSettled = (id: number): Promise<void> => inflight.get(id) ?? Promise.resolve();
 
-export function ownDomains(db: Db): string[] {
-  const row = db.prepare("select kit from studio_brand where user_id = 'local'").get() as { kit: string } | undefined;
-  const list = parseJson<{ ownDomains?: unknown }>(row?.kit ?? null, {}).ownDomains;
-  return Array.isArray(list) ? list.filter((d): d is string => typeof d === "string") : [];
-}
+export const ownDomains = (db: Db): string[] => getBrand(db).kit.ownDomains;
 
 const bare = (h: string) => h.toLowerCase().replace(/^www\./, "");
 function isOwn(db: Db, url: string): boolean {

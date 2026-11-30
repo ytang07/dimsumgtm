@@ -3,6 +3,7 @@ import type { FastifyInstance } from "fastify";
 import { isReading, addSource, refreshSource, type StudioDeps } from "./library/add";
 import { deleteSource, getImages, getPassages, getSource, listSources, projectsUsing, setMine } from "./library/store";
 import { studioPaths } from "./paths";
+import { styleRoutes, STYLE_UPLOAD_TYPES } from "./style/routes";
 import type { SourceKind } from "./types";
 
 export { whenSettled } from "./library/add";
@@ -18,6 +19,8 @@ export async function studioRoutes(app: FastifyInstance, deps: StudioDeps) {
   const { db, config } = deps;
   // Raw bodies of the accepted types only; anything else gets Fastify's 415.
   app.addContentTypeParser(UPLOAD_TYPES, { parseAs: "buffer", bodyLimit: MAX_UPLOAD }, (_req, body, done) => done(null, body));
+  app.addContentTypeParser(STYLE_UPLOAD_TYPES, { parseAs: "buffer", bodyLimit: 20 * 1024 * 1024 }, (_req, body, done) => done(null, body));
+  await styleRoutes(app, deps);
 
   app.post<{ Body: { url?: string; modelId?: number } }>("/api/studio/sources", async (req, reply) => {
     const raw = typeof req.body?.url === "string" ? req.body.url.trim() : "";
