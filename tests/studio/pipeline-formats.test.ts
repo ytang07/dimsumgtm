@@ -9,12 +9,12 @@ import { describe, expect, it } from "vitest";
 import { loadConfig } from "../../server/config";
 import { openDb } from "../../server/db/client";
 import { MIGRATIONS } from "../../server/db/schema";
-import { getInfographic, getProject, recoverStudio, setState } from "../../studio/create/projects";
+import { getInfographic, getProject, recoverStudio, saveDiagrams, setState } from "../../studio/create/projects";
 import { whenIdle } from "../../studio/create/runner";
 import { studioRoutes } from "../../studio/routes";
 import { call } from "../helpers/scripted-provider";
 import type { FitReport, InfographicInput } from "../../studio/create/render";
-import { passageIdsIn, PNG, reqsFor, revise, setup, textOf } from "./helpers";
+import { passageIdsIn, PNG, raw, reqsFor, revise, setup, textOf, withN } from "./helpers";
 
 const states = (t: Awaited<ReturnType<typeof setup>>) => t.db.prepare("select state from studio_projects where id = ?").pluck().get(t.id);
 
@@ -662,5 +662,86 @@ describe("diagram posts and a video per diagram", () => {
     await whenIdle(t.id);
     expect((await t.get()).state).toBe("review");
     expect(reqsFor(t.provider, "write_diagram")).toHaveLength(before);
+  });
+});
+
+describe("diagram carousels: final review fixes", () => {
+  it("retrying after planning failed on the first run still makes the carousel, and honours the pause", async () => {
+    const t = await setup({}, { pauseAfterCarousel: true });
+    t.formats.fail.derive = "Model overloaded";
+    await t.approve();
+    expect(await t.get()).toMatchObject({ state: "failed", failedFrom: "deriving" });
+    t.formats.fail.derive = "";
+    await t.post("/retry");
+    await whenIdle(t.id);
+    const p = await t.get();
+    expect(p.state).toBe("carousel");
+    expect(p.outputs.filter((o: any) => o.kind === "png" && o.format === "carousel")).toHaveLength(4);
+  });
+
+  it("retrying after the carousel failed on the first run is a first run, not a re-render", async () => {
+    const t = await setup({}, { pauseAfterCarousel: true });
+    t.stub.fail.message = "Font failed to load";
+    await t.approve();
+    expect(await t.get()).toMatchObject({ state: "failed", failedFrom: "rendering" });
+    t.stub.fail.message = "";
+    await t.post("/retry");
+    await whenIdle(t.id);
+    expect((await t.get()).state).toBe("carousel");
+  });
+
+  it("the build-up follows its slide's content when a redo splits an earlier slide", async () => {
+    const t = await setup({
+      extract_rules: [[call("extract_rules", { pieceOnly: "Split it.", always: [], settings: {} })]],
+      revise_slides: [(req) => {
+        const s = withN(raw(passageIdsIn(req)));
+        // Slide 1 (the cover) stays; slide 2 is split in two; the rest follow one place later.
+        return [call("revise_slides", { slides: [s[0], { ...s[1], n: 2 }, { ...s[1], n: undefined, slots: { heading: "More errors", body: "Errors fell 31% across 12,000 runs." } }, s[2], s[3]] })];
+      }],
+    });
+    t.formats.placeAfter = 3; // after "Loops"
+    await t.approve();
+    await t.post("/slides/2/redo", { comment: "Split it." });
+    expect((await t.get()).diagrams[0].placeAfter).toBe(4);
+    const strip = (await t.app.inject({ url: `/api/studio/projects/${t.id}/carousel/carousel-4x5` })).json();
+    expect(strip.map((x: any) => (x.kind === "slide" ? `s${x.n}` : "d"))).toEqual(["s1", "s2", "s3", "s4", "d", "d", "s5"]);
+  });
+
+  it("redoing the very slide the build-up follows keeps the build-up after it", async () => {
+    const t = await setup({ extract_rules: [[call("extract_rules", { pieceOnly: "Punchier.", always: [], settings: {} })]], revise_slides: [revise(3, "Loops win.")] });
+    t.formats.placeAfter = 3;
+    await t.approve();
+    await t.post("/slides/3/redo", { comment: "Punchier." });
+    expect((await t.get()).diagrams[0].placeAfter).toBe(3);
+  });
+
+  it("retrying after Continue's revision failed applies the comment again", async () => {
+    const good = (req: any) => {
+      const ids = passageIdsIn(req);
+      return [call("write_diagram", { hook: "Evals matter.", answer: "Evals ran in a loop.", answerPassageIds: ids, title: "D2 simpler", nodes: [{ id: "e", label: "Evals", kind: "process", passageIds: ids }, { id: "r", label: "Errors", kind: "output", passageIds: ids }], edges: [{ from: "e", to: "r" }], steps: [{ nodeIds: ["e"], edgeIds: [], caption: "Evals ran in a loop.", passageIds: ids }, { nodeIds: ["r"], edgeIds: [0], caption: "Errors fell.", passageIds: ids }] })];
+    };
+    // The first revision (and its one retry) is unusable; the retry of the step gets a good one.
+    const t = await setup({ extract_rules: [[call("extract_rules", { pieceOnly: "Simpler.", always: [], settings: {} })]], write_diagram: [[call("write_diagram", {})], [call("write_diagram", {})], good] }, { pauseAfterCarousel: true });
+    await t.approve();
+    const d1 = (await t.get()).diagrams[0];
+    saveDiagrams(t.db, t.id, [d1, { ...d1, n: 2, title: "D2", placeAfter: null }]);
+    await t.post("/continue", { comment: "Simpler." });
+    await whenIdle(t.id);
+    expect(await t.get()).toMatchObject({ state: "failed", failedFrom: "producing" });
+    await t.post("/retry");
+    await whenIdle(t.id);
+    const p = await t.get();
+    expect(p.state).toBe("review");
+    expect(p.diagrams.map((d: any) => d.title)).toEqual(["Loop", "D2 simpler"]);
+    expect(textOf(reqsFor(t.provider, "write_diagram").at(-1)!)).toContain("Simpler.");
+  });
+
+  it("the carousel takes the build-up's steps from the files, not a newer plan", async () => {
+    const t = await setup({});
+    await t.approve();
+    const d = (await t.get()).diagrams[0];
+    saveDiagrams(t.db, t.id, [{ ...d, steps: [...d.steps, d.steps[0], d.steps[0]] }]);
+    const strip = (await t.app.inject({ url: `/api/studio/projects/${t.id}/carousel/carousel-4x5` })).json();
+    expect(strip.filter((x: any) => x.kind === "diagram")).toHaveLength(2);
   });
 });

@@ -301,6 +301,7 @@ export interface Project {
   pauseAfterCarousel: boolean;
   derivedStale: boolean;
   diagramNote: string | null;
+  notePending: boolean;
   createdAt: number;
   updatedAt: number;
 }

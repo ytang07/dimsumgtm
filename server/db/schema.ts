@@ -267,4 +267,7 @@ export const MIGRATIONS: string[] = [
   drop table studio_outputs;
   alter table studio_outputs_new rename to studio_outputs;
   `,
+  `
+  alter table studio_projects add column note_pending integer not null default 0;
+  `,
 ];

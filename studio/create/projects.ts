@@ -20,7 +20,7 @@ const DEFAULT_FORMATS: Record<Format, boolean> = { carousel: true, infographic: 
 const FORMAT_LABEL: Record<Format, string> = { carousel: "Carousel", infographic: "Infographic", diagram: "Animated diagram" };
 function formatFields(r: any) {
   const formats = { ...DEFAULT_FORMATS, ...parseJson<Partial<Record<Format, boolean>>>(r.formats, {}) };
-  return { formats, pauseAfterCarousel: r.pause_after_carousel === 1, derivedStale: r.derived_stale === 1, diagramNote: r.diagram_note ?? null };
+  return { formats, pauseAfterCarousel: r.pause_after_carousel === 1, derivedStale: r.derived_stale === 1, diagramNote: r.diagram_note ?? null, notePending: r.note_pending === 1 };
 }
 
 // Every ticked format needs a ticked size that serves it.
@@ -147,6 +147,11 @@ export function setStale(db: Db, id: number, stale: boolean): void {
 
 export function setDiagramNote(db: Db, id: number, note: string | null): void {
   db.prepare("update studio_projects set diagram_note = ? where id = ? and user_id = 'local'").run(note, id);
+}
+
+// Continue's comment hasn't been applied yet: a retry applies it again.
+export function setNotePending(db: Db, id: number, pending: boolean): void {
+  db.prepare("update studio_projects set note_pending = ? where id = ? and user_id = 'local'").run(pending ? 1 : 0, id);
 }
 
 export function getInfographic(db: Db, projectId: number): Infographic | null {

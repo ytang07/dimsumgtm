@@ -24,9 +24,11 @@ export function mainSequence(db: Db, projectId: number, preset: PresetId): Carou
     .map((o) => ({ kind: "slide", n: o.slideN!, output: o }));
   const d = getDiagrams(db, projectId).find((x) => x.n === 1);
   if (!d || !slides.length) return slides;
-  const k = d.steps.length;
-  const steps: CarouselEntry[] = outs
-    .filter((o) => o.kind === "diagram-slide" && o.diagramN === 1 && o.slideN != null && o.slideN >= 2 && o.slideN <= k + 1)
+  // The build-up is what's on disk: every deck slide between the cover (1) and the closing (the last), whatever the plan says now.
+  const deck = outs.filter((o) => o.kind === "diagram-slide" && o.diagramN === 1 && o.slideN != null);
+  const last = Math.max(0, ...deck.map((o) => o.slideN!));
+  const steps: CarouselEntry[] = deck
+    .filter((o) => o.slideN! >= 2 && o.slideN! < last)
     .sort((a, b) => a.slideN! - b.slideN!)
     .map((o) => ({ kind: "diagram", diagram: 1, step: o.slideN! - 1, output: o }));
   const script = getSlides(db, projectId);

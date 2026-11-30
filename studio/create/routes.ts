@@ -8,7 +8,7 @@ import { applyExtracted, extractRules } from "../style/rules";
 import { listRules, type Rule } from "../style/store";
 import { FORMATS, type Format, type PresetId, type Project, type ProjectState, type Slide } from "../types";
 import { PRESETS } from "./presets";
-import { addCheckin, checkFormats, createProject, getOutputFiles, getOutputs, getProject, getSlides, listProjects, ProjectInputError, saveSlides, saveDiagrams, saveInfographic, setChosenAngle, setProgress, setDiagramNote, setFormats, getInfographic, getDiagrams, setPresets, setState, type Output } from "./projects";
+import { addCheckin, checkFormats, createProject, getOutputFiles, getOutputs, getProject, getSlides, listProjects, ProjectInputError, saveSlides, saveDiagrams, saveInfographic, setChosenAngle, setProgress, setDiagramNote, setFormats, setNotePending, getInfographic, getDiagrams, setPresets, setState, type Output } from "./projects";
 import { getModel } from "../../server/providers/registry";
 import { getImages } from "../library/store";
 import { reviseDiagram } from "./diagrams";
@@ -202,8 +202,11 @@ export async function projectRoutes(app: FastifyInstance, deps: StudioDeps) {
     if (!project) return;
     const stage = project.failedFrom && RETRY[project.failedFrom];
     if (!stage) return reply.code(409).send({ error: "This project can't tell which step to retry." });
-    // Plans exist only once the first render has gone through, so a render that failed with plans in place was a re-render.
-    start(deps, project.id, stage, stage === "render" && hasSpecs(db, project.id) ? { rerender: true } : {});
+    // A project with no carousel slides yet failed on its first run (planning comes first now): retry runs it from the start,
+    // pause included. One whose carousel exists failed while re-rendering. A comment Continue couldn't apply is applied again.
+    const firstRun = project.formats.carousel && !getOutputFiles(db, project.id).some((o) => o.kind === "png" && o.format === "carousel");
+    if (firstRun && (stage === "render" || stage === "derive")) start(deps, project.id, "render");
+    else start(deps, project.id, stage, stage === "render" ? { rerender: true } : {});
     return getProject(db, project.id);
   });
 
@@ -267,6 +270,7 @@ export async function projectRoutes(app: FastifyInstance, deps: StudioDeps) {
         // A comment that's only a standing rule still steers this project's infographic and diagrams.
         const note = extracted.pieceOnly.trim() || comment;
         setDiagramNote(db, project.id, note);
+        setNotePending(db, project.id, true);
         return note;
       });
       // The diagrams were planned before the carousel: the comment revises them and the infographic, then they're made.

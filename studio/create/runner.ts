@@ -14,7 +14,7 @@ import { buildSourceContext } from "./context";
 import { PRESETS, presetsFor } from "./presets";
 import { makeDecks, rebuildMainPdfs } from "./decks";
 import { deriveFormats, hasSpecs, produceFormats, reviseFromNote } from "./formats";
-import { addUsage, getDiagrams, getOutputFiles, getProject, getSlides, saveSlides, setProgress, setStale, setState } from "./projects";
+import { addUsage, getDiagrams, getOutputFiles, getProject, getSlides, saveDiagrams, saveSlides, setNotePending, setProgress, setStale, setState } from "./projects";
 import type { FitReport, RenderedSlide, RenderInput } from "./render";
 import { CHECK_SOURCE, deterministicIssues, reportOnly, reviewSlides, type Problem } from "./review";
 import { reviseSlides, RevisionRefusedError, writeScript, type ScriptCtx } from "./script";
@@ -305,11 +305,29 @@ async function derive(deps: StudioDeps, project: Project, opts: StageOpts) {
 
 // Makes the infographic, diagram posts and videos from their existing plans: after the carousel check-in (with its comment), or as a retry.
 async function produceStage(deps: StudioDeps, project: Project, opts: StageOpts) {
-  if (opts.note) {
+  // A retry re-applies a comment that didn't get through.
+  const note = opts.note ?? (project.notePending ? project.diagramNote : null);
+  if (note) {
     setState(deps.db, project.id, "producing", { progress: "Applying your comment" });
-    await reviseFromNote(deps, project, opts.note);
+    await reviseFromNote(deps, project, note);
+    setNotePending(deps.db, project.id, false);
   }
   await produce(deps, project.id);
+}
+
+/**
+ * The build-up follows the slide it was placed after, by content: when slides are split, cut or reordered, diagram 1 is re-pointed
+ * to wherever that slide now is (or to no slide, which puts the build-up before the closing slide).
+ */
+function followPlacement(db: Db, projectId: number, before: Slide[], after: Slide[]): void {
+  const diagrams = getDiagrams(db, projectId);
+  const d = diagrams.find((x) => x.n === 1);
+  if (!d || d.placeAfter == null) return;
+  const was = before.find((s) => s.n === d.placeAfter);
+  const now = was ? after.find((s) => contentKey(s) === contentKey(was)) : undefined;
+  // Not found: the slide itself was rewritten in place (same slide count) and keeps its number; otherwise it's gone.
+  const next = now?.n ?? (was && before.length === after.length ? d.placeAfter : null);
+  if (next !== d.placeAfter) saveDiagrams(db, projectId, diagrams.map((x) => (x.n === 1 ? { ...x, placeAfter: next } : x)));
 }
 
 // Renders and self-reviews the carousel at its sizes; returns whether a fix round changed the slides.
@@ -317,6 +335,7 @@ async function renderCarousel(deps: StudioDeps, project: Project): Promise<boole
   const { db } = deps;
   const id = project.id;
   let revised = false;
+  const original = getSlides(db, id);
   // Previews and the final render never run at once.
   await whenPreviewsIdle(id);
   const provider = trackedProvider(deps, id);
@@ -351,6 +370,8 @@ async function renderCarousel(deps: StudioDeps, project: Project): Promise<boole
     }
 
     slides = saveSlides(db, id, slides.map((s) => withSourceNote(s, problems.filter((p) => p.n === s.n).map((p) => p.issue))));
+    // Fix rounds can split slides: the build-up keeps following its slide.
+    if (revised) followPlacement(db, id, original, slides);
     await writeOutputs(deps, id, slides.length, rendered, staging);
   });
   return revised;
@@ -368,6 +389,7 @@ export async function redoSlide(deps: StudioDeps, project: Project, n: number, i
     const found = deterministicIssues(next, fresh, getBrand(db).kit);
     const saved = saveSlides(db, project.id, next.map((s) => (changed.has(s.n) ? withSourceNote(s, [...new Set(found.filter((p) => p.n === s.n).map((p) => p.issue))], true) : s)));
     if (changed.size && hasSpecs(db, project.id)) setStale(db, project.id, true); // the infographic and diagrams came from the old slides
+    if (changed.size) followPlacement(db, project.id, slides, saved);
     await writeOutputs(deps, project.id, saved.length, rendered, staging);
     return saved;
   });

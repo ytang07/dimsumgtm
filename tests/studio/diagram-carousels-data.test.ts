@@ -12,7 +12,7 @@ describe("diagram carousels data", () => {
   it("migrates diagram stills to diagram_n, allows deck slides, and fills new spec fields for older diagrams", () => {
     const path = join(mkdtempSync(join(tmpdir(), "ah-dc-")), "data.db");
     const old = new Database(path);
-    const prev = MIGRATIONS.length - 1;
+    const prev = MIGRATIONS.findIndex((m) => m.includes("'diagram-slide'")); // the database just before the diagram-carousels migration
     for (let i = 0; i < prev; i++) old.exec(MIGRATIONS[i]);
     old.pragma(`user_version = ${prev}`);
     old.prepare("insert into studio_projects (title, model_id, presets, state, created_at, updated_at) values ('p', 1, '[\"carousel-4x5\"]', 'review', 1, 1)").run();
