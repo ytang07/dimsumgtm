@@ -27,7 +27,14 @@ export function Deck({ slides, motion, fps }: DeckProps) {
           <Fragment key={props.slide.n}>
             {i > 0 && transitionFrames > 0 ? <TransitionSeries.Transition presentation={presentation} timing={linearTiming({ durationInFrames: transitionFrames })} /> : null}
             <TransitionSeries.Sequence durationInFrames={slideFrames[i]}>
-              <Slide {...props} />
+              {/* The first frame is the video's thumbnail, so the opening slide is already in place. */}
+              {i === 0 ? (
+                <MotionProvider value={{ ...motion, entrance: "none", emphasis: false }}>
+                  <Slide {...props} />
+                </MotionProvider>
+              ) : (
+                <Slide {...props} />
+              )}
             </TransitionSeries.Sequence>
           </Fragment>
         ))}

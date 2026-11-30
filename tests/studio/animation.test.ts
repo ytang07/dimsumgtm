@@ -49,6 +49,22 @@ describe("Deck composition", () => {
     }
   }, 180_000);
 
+  it("shows the opening slide fully on frame 0, so the thumbnail isn't blank", async () => {
+    const serveUrl = await getBundle();
+    const browser = await openBrowser("chrome");
+    try {
+      const inputProps = { slides: slides.map(props), motion: DEFAULT_MOTION, fps: 30 };
+      const composition = await selectComposition({ serveUrl, id: "Deck", inputProps, puppeteerInstance: browser });
+      const first = join(outDir, "deck-0.png");
+      const settled = join(outDir, "deck-40.png");
+      for (const [frame, output] of [[0, first], [40, settled]] as const) await renderStill({ composition, serveUrl, inputProps, output, frame, imageFormat: "png", puppeteerInstance: browser });
+      const [a, b] = await Promise.all([first, settled].map((p) => sharp(p).raw().toBuffer()));
+      expect(a.equals(b)).toBe(true);
+    } finally {
+      await browser.close({ silent: true });
+    }
+  }, 180_000);
+
   it("renders an MP4 and a looping GIF under the size limit", async () => {
     const seen: number[] = [];
     const r = await renderAnimation({ slides, kit: DEFAULT_KIT, preset: "square", outDir, resolveImage: noFiles, resolveAsset: noFiles, motion: { ...DEFAULT_MOTION, speed: "fast" }, onProgress: (p) => seen.push(p) });
