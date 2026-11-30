@@ -163,7 +163,7 @@ describe("render, self-review and check-in 3", () => {
     expect(res.headers["content-type"]).toBe("application/zip");
     expect(res.headers["content-disposition"]).toBe('attachment; filename="evals-a-field-guide.zip"');
     const files = Object.keys(unzipSync(new Uint8Array(res.rawPayload))).sort();
-    expect(files).toEqual(["carousel-4x5.pdf", "carousel-4x5/1.png", "carousel-4x5/2.png", "carousel-4x5/3.png", "carousel-4x5/4.png"]);
+    expect(files).toEqual(["carousel-4x5.pdf", "carousel-4x5/01.png", "carousel-4x5/02.png", "carousel-4x5/03.png", "carousel-4x5/04.png"]);
   });
 
   it("redoes one slide from a comment, re-renders it for every preset and rebuilds the PDF", async () => {
