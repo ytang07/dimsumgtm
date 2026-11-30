@@ -9,7 +9,7 @@ export interface Claim { text: string; kind: "fact" | "comparison" | "quote"; pa
 export interface Slide { n: number; layout: LayoutId; slots: Record<string, unknown>; figureImageId: number | null; take: string | null; claims: Claim[]; issues: string[]; changedInReview: boolean }
 export type ProjectState = "reading" | "angles" | "scripting" | "script" | "rendering" | "carousel" | "deriving" | "producing" | "review" | "done" | "failed";
 export interface Angle { hook: string; audience: string; argument: string; slideCount: number }
-export interface Project { id: number; title: string; modelId: number; presets: PresetId[]; sourceIds: number[]; state: ProjectState; failedFrom: ProjectState | null; error: string | null; progress: string | null; angles: Angle[]; contextNote: string | null; chosenAngle: Angle | null; usage: { inputTokens: number; outputTokens: number }; formats: Record<Format, boolean>; pauseAfterCarousel: boolean; derivedStale: boolean; diagramNote: string | null; animate: boolean; createdAt: number; updatedAt: number }
+export interface Project { id: number; title: string; modelId: number; presets: PresetId[]; sourceIds: number[]; state: ProjectState; failedFrom: ProjectState | null; error: string | null; progress: string | null; angles: Angle[]; contextNote: string | null; chosenAngle: Angle | null; usage: { inputTokens: number; outputTokens: number }; formats: Record<Format, boolean>; pauseAfterCarousel: boolean; derivedStale: boolean; diagramNote: string | null; createdAt: number; updatedAt: number }
 export type PresetId = "carousel-4x5" | "carousel-3x4" | "shorts-9x16" | "square" | "landscape";
 export type Format = "carousel" | "infographic" | "diagram";
 export const FORMATS: Format[] = ["carousel", "infographic", "diagram"];

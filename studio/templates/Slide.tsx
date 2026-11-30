@@ -14,7 +14,6 @@ import { Point } from "./layouts/Point";
 import { Quote } from "./layouts/Quote";
 import { Stat } from "./layouts/Stat";
 import type { LayoutProps } from "./layouts/types";
-import { Reveal } from "./motion";
 import { Text } from "./Text";
 import { body, label } from "./styles";
 import { themeVars } from "./theme";
@@ -70,10 +69,10 @@ export function Slide({ slide, figureUrl, brand, preset, isFirst, isLast }: Slid
           <View slots={slide.slots as Record<string, any>} s={s} figureUrl={figureUrl} headshotUrl={slide.layout === "cover" ? brand.headshotUrl : null} landscape={preset.width > preset.height} />
         </div>
         {slide.take ? (
-          <Reveal i={5} style={{ flex: "0 1 auto", maxHeight: "34%", gap: 12 * s, background: "var(--take-bg)", borderLeft: `${10 * s}px solid var(--accent)`, padding: `${28 * s}px ${36 * s}px` }}>
+          <div style={{ flex: "0 1 auto", maxHeight: "34%", minHeight: 0, display: "flex", flexDirection: "column", gap: 12 * s, background: "var(--take-bg)", borderLeft: `${10 * s}px solid var(--accent)`, padding: `${28 * s}px ${36 * s}px` }}>
             <div style={{ ...label(s), color: "var(--primary)", flexShrink: 0 }}>My take</div>
             <Text name="take" role="body" text={slide.take} style={{ ...body, color: "var(--text)", flex: "0 1 auto" }} />
-          </Reveal>
+          </div>
         ) : null}
         {showHeadshot || showHandle ? (
           <div style={{ display: "flex", alignItems: "center", gap: 24 * s, flexShrink: 0 }}>

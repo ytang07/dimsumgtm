@@ -28,7 +28,6 @@ export function NewProject({ onCancel }: { onCancel: () => void }) {
   const [title, setTitle] = useState("");
   const [modelId, setModelId] = useState<number | null>(null);
   const [presets, setPresets] = useState<PresetId[] | null>(null);
-  const [animate, setAnimate] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -45,7 +44,7 @@ export function NewProject({ onCancel }: { onCancel: () => void }) {
     setError(null);
     setBusy(true);
     try {
-      const p = await api.post<Project>("/api/studio/projects", { sourceIds: picked, modelId, presets: presets ?? undefined, animate, ...(title.trim() && { title: title.trim() }) });
+      const p = await api.post<Project>("/api/studio/projects", { sourceIds: picked, modelId, presets: presets ?? undefined, ...(title.trim() && { title: title.trim() }) });
       go(`studio/${p.id}`);
     } catch (e) {
       setError((e as Error).message);
@@ -101,10 +100,6 @@ export function NewProject({ onCancel }: { onCancel: () => void }) {
       </div>
       {models.data?.find((m) => m.id === modelId)?.caps.vision === false && <p className="faint">This model can't check slides visually; only text fit is checked.</p>}
       <PresetPicks value={presets ?? []} onChange={setPresets} />
-      <label className="check">
-        <input type="checkbox" checked={animate} onChange={(e) => setAnimate(e.target.checked)} />
-        Also make an animation (MP4 + GIF{presets?.length ? `, at ${PRESET_LABELS[presets[0]]} size` : ""})
-      </label>
       <div className="row">
         <button type="button" className="primary" disabled={busy || !picked.length || modelId == null || !presets?.length} onClick={() => void create()}>
           {busy ? "Creating…" : "Create"}

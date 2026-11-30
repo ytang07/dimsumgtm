@@ -12,13 +12,15 @@ import type { Angle, PresetId, Project, ProjectState, Slide, Source } from "../t
 import { proposeAngles } from "./angles";
 import { buildSourceContext } from "./context";
 import { PRESETS, presetsFor } from "./presets";
-import { addUsage, getOutputFiles, getProject, getSlides, saveSlides, setProgress, setState } from "./projects";
+import { deriveFormats, hasSpecs, produceFormats } from "./formats";
+import { addUsage, getOutputFiles, getProject, getSlides, saveSlides, setProgress, setStale, setState } from "./projects";
 import type { FitReport, RenderedSlide, RenderInput } from "./render";
 import { CHECK_SOURCE, deterministicIssues, reportOnly, reviewSlides, type Problem } from "./review";
 import { reviseSlides, RevisionRefusedError, writeScript, type ScriptCtx } from "./script";
 
-export type Stage = "angles" | "script" | "render";
-export type StageOpts = { feedback?: { comment: string; previous: Angle[] }; note?: string };
+export type Stage = "angles" | "script" | "render" | "derive";
+// rerender: a re-render at check-in 3, which re-makes the formats from their existing specs instead of planning them again.
+export type StageOpts = { feedback?: { comment: string; previous: Angle[] }; note?: string; rerender?: boolean };
 
 export class BusyError extends Error {
   constructor() {
@@ -26,8 +28,9 @@ export class BusyError extends Error {
   }
 }
 
-const WORKING: Record<Stage, ProjectState> = { angles: "reading", script: "scripting", render: "rendering" };
-const PROGRESS: Record<Stage, string> = { angles: "Reading the sources", script: "Writing the script", render: "Rendering slides" };
+const WORKING: Record<Stage, ProjectState> = { angles: "reading", script: "scripting", render: "rendering", derive: "deriving" };
+const PROGRESS: Record<Stage, string> = { angles: "Reading the sources", script: "Writing the script", render: "Rendering slides", derive: "Planning the infographic and diagrams" };
+const WORKING_STATES: ProjectState[] = ["reading", "scripting", "rendering", "deriving", "producing"];
 
 // One stage (or other change to the script) at a time per project, in this process.
 const running = new Map<number, Promise<unknown>>();
@@ -145,8 +148,6 @@ const NO_FIT: FitReport = { overflow: [], shrunk: [], figureTooSmall: false, con
 const projectDir = (deps: StudioDeps, projectId: number) => join(studioPaths(deps.config.studioDir).projects, String(projectId));
 const outDir = (deps: StudioDeps, projectId: number) => join(projectDir(deps, projectId), "out");
 const renderer = async (deps: StudioDeps) => deps.render ?? (await import("./render")).renderSlides;
-const animator = async (deps: StudioDeps) => deps.animate ?? (await import("./render")).renderAnimation;
-const ANIMATION = "kind in ('mp4', 'gif')";
 
 // Each preset's latest render, by slide number.
 type Rendered = Map<PresetId, Map<number, RenderedSlide>>;
@@ -220,70 +221,9 @@ async function writeOutputs(deps: StudioDeps, projectId: number, slideCount: num
     const add = db.prepare("insert into studio_outputs (project_id, preset, kind, format, slide_n, path, created_at) values (?, ?, ?, 'carousel', ?, ?, ?)");
     rows.forEach((r) => add.run(projectId, r.preset, r.kind, r.n, r.path, now()));
   })();
-  const keep = new Set([...rows.map((r) => r.path), ...animationPaths(db, projectId)]);
+  // Other formats' files (infographic, video, and earlier slide animations) aren't this function's to remove.
+  const keep = new Set([...rows.map((r) => r.path), ...getOutputFiles(db, projectId).filter((o) => o.format !== "carousel" && o.kind !== "preview").map((o) => o.path)]);
   for (const f of readdirSync(dir)) if (!keep.has(join(dir, f))) rmSync(join(dir, f), { force: true });
-}
-
-const animationPaths = (db: Db, projectId: number) => getOutputFiles(db, projectId).filter((o) => o.kind === "mp4" || o.kind === "gif").map((o) => o.path);
-
-// An animation of slides that have since changed would be out of date, so it goes.
-function dropAnimation(db: Db, projectId: number): void {
-  const paths = animationPaths(db, projectId);
-  db.prepare(`delete from studio_outputs where project_id = ? and ${ANIMATION}`).run(projectId);
-  for (const p of paths) rmSync(p, { force: true });
-}
-
-/**
- * Renders the MP4 and GIF of the project's slides at its first preset and swaps them in. Runs inside the caller's project lock.
- * Never throws: on failure the previous animation stays and the returned message (also left in progress) says why.
- */
-export async function animateProject(deps: StudioDeps, projectId: number): Promise<string | null> {
-  const { db } = deps;
-  const project = getProject(db, projectId);
-  if (!project) return null;
-  const preset = project.presets[0];
-  try {
-    setProgress(db, projectId, "Animating (0%)");
-    const animate = await animator(deps);
-    const dir = outDir(deps, projectId);
-    const staging = join(projectDir(deps, projectId), "staging-animation");
-    rmSync(staging, { recursive: true, force: true });
-    try {
-      let shown = 0;
-      const made = await animate({
-        slides: getSlides(db, projectId), kit: getBrand(db).kit, preset, outDir: staging, motion: getBrand(db).settings.motion, ...resolvers(db),
-        onProgress: (share) => {
-          const pct = Math.floor(share * 100);
-          if (pct >= shown + 5) setProgress(db, projectId, `Animating (${(shown = pct)}%)`);
-        },
-      });
-      dropAnimation(db, projectId);
-      mkdirSync(dir, { recursive: true });
-      const files = { mp4: join(dir, basename(made.mp4)), gif: join(dir, basename(made.gif)) };
-      renameSync(made.mp4, files.mp4);
-      renameSync(made.gif, files.gif);
-      const add = db.prepare("insert into studio_outputs (project_id, preset, kind, format, slide_n, path, note, created_at) values (?, ?, ?, 'slides', null, ?, ?, ?)");
-      db.transaction(() => {
-        add.run(projectId, preset, "mp4", files.mp4, null, now());
-        add.run(projectId, preset, "gif", files.gif, made.gifNote, now());
-      })();
-    } finally {
-      rmSync(staging, { recursive: true, force: true });
-    }
-    setProgress(db, projectId, null);
-    return null;
-  } catch (err) {
-    // The previous animation (if any) is still of these slides: callers drop it first whenever the slides change.
-    const failure = `Animation failed: ${(err as Error).message || String(err)}`;
-    setProgress(db, projectId, failure);
-    return failure;
-  }
-}
-
-// After the slides changed, the old animation is out of date: it goes, and a fresh one is made when the project wants one.
-async function refreshAnimation(deps: StudioDeps, project: Project): Promise<void> {
-  dropAnimation(deps.db, project.id);
-  if (project.animate) await animateProject(deps, project.id);
 }
 
 // A slide the review changed whose claims no longer trace is shown at check-in 3 instead of blocking it.
@@ -306,9 +246,48 @@ async function reviewAll(deps: StudioDeps, provider: ModelProvider, vision: bool
   return all;
 }
 
-async function render(deps: StudioDeps, project: Project, _opts: StageOpts) {
+const wantsMore = (p: Project) => p.formats.infographic || p.formats.diagram;
+
+// Plans the infographic and diagrams from the approved script, then makes them, then opens check-in 3.
+async function deriveThenProduce(deps: StudioDeps, projectId: number, note: string | null) {
+  const { db } = deps;
+  setState(db, projectId, "deriving", { progress: PROGRESS.derive });
+  await (deps.derive ?? deriveFormats)(deps, getProject(db, projectId)!, note);
+  setStale(db, projectId, false);
+  await produce(deps, projectId);
+}
+
+async function produce(deps: StudioDeps, projectId: number) {
+  const { db } = deps;
+  setState(db, projectId, "producing", { progress: "Making the infographic and video" });
+  await (deps.produce ?? produceFormats)(deps, getProject(db, projectId)!);
+  setState(db, projectId, "review");
+}
+
+async function render(deps: StudioDeps, project: Project, opts: StageOpts) {
   const { db } = deps;
   const id = project.id;
+  const revised = project.formats.carousel ? await renderCarousel(deps, project) : false;
+  if (!wantsMore(project)) return setState(db, id, "review");
+  if (opts.rerender) {
+    // Re-renders re-make what was planned; they don't plan again (that's Update, which costs model calls).
+    if (!hasSpecs(db, id)) return setState(db, id, "review");
+    if (revised) setStale(db, id, true);
+    return produce(deps, id);
+  }
+  if (project.pauseAfterCarousel && project.formats.carousel) return setState(db, id, "carousel");
+  await deriveThenProduce(deps, id, project.diagramNote);
+}
+
+async function derive(deps: StudioDeps, project: Project, opts: StageOpts) {
+  await deriveThenProduce(deps, project.id, opts.note ?? project.diagramNote);
+}
+
+// Renders and self-reviews the carousel at its sizes; returns whether a fix round changed the slides.
+async function renderCarousel(deps: StudioDeps, project: Project): Promise<boolean> {
+  const { db } = deps;
+  const id = project.id;
+  let revised = false;
   // Previews and the final render never run at once.
   await whenPreviewsIdle(id);
   const provider = trackedProvider(deps, id);
@@ -334,6 +313,7 @@ async function render(deps: StudioDeps, project: Project, _opts: StageOpts) {
         throw err;
       }
       const changed = changedAt(slides, next);
+      if (changed.size) revised = true;
       const before = new Set(slides.map(contentKey));
       slides = saveSlides(db, id, next.map((s) => (changed.has(s.n) && !before.has(contentKey(s)) ? { ...s, changedInReview: true } : s)));
       await renderInto(deps, staging, slides, rendered, changed);
@@ -344,9 +324,7 @@ async function render(deps: StudioDeps, project: Project, _opts: StageOpts) {
     slides = saveSlides(db, id, slides.map((s) => withSourceNote(s, problems.filter((p) => p.n === s.n).map((p) => p.issue))));
     await writeOutputs(deps, id, slides.length, rendered, staging);
   });
-  // The PNGs and PDF stand on their own: check-in 3 opens now, and the animation follows (a failure is shown there, not as a failed render).
-  setState(db, id, "review");
-  await refreshAnimation(deps, project);
+  return revised;
 }
 
 // Check-in 3: revises slide n from Yujian's comment, re-renders what changed for every preset and rebuilds the PDFs.
@@ -360,22 +338,14 @@ export async function redoSlide(deps: StudioDeps, project: Project, n: number, i
     const fresh = await renderInto(deps, staging, next, rendered, changed);
     const found = deterministicIssues(next, fresh, getBrand(db).kit);
     const saved = saveSlides(db, project.id, next.map((s) => (changed.has(s.n) ? withSourceNote(s, [...new Set(found.filter((p) => p.n === s.n).map((p) => p.issue))], true) : s)));
-    if (changed.size) dropAnimation(db, project.id); // out of date now; made again in the background, after the redo returns
+    if (changed.size && hasSpecs(db, project.id)) setStale(db, project.id, true); // the infographic and diagrams came from the old slides
     await writeOutputs(deps, project.id, saved.length, rendered, staging);
     return saved;
   });
   return saved;
 }
 
-// Animates in the background under the project lock, unless the project wants no animation, is busy, or (without `again`) already has one.
-export function startAnimation(deps: StudioDeps, projectId: number, again = false): boolean {
-  const project = getProject(deps.db, projectId);
-  if (!project?.animate || isBusy(projectId) || (!again && animationPaths(deps.db, projectId).length)) return false;
-  void exclusive(projectId, () => animateProject(deps, projectId)).catch(() => {});
-  return true;
-}
-
-const STAGES: Record<Stage, (deps: StudioDeps, project: Project, opts: StageOpts) => Promise<void>> = { angles, script, render };
+const STAGES: Record<Stage, (deps: StudioDeps, project: Project, opts: StageOpts) => Promise<void>> = { angles, script, render, derive };
 
 // Resolves once the stage has finished or failed; a failure is stored on the project, not thrown.
 export async function runStage(deps: StudioDeps, projectId: number, stage: Stage, opts: StageOpts = {}): Promise<void> {
@@ -387,7 +357,10 @@ export async function runStage(deps: StudioDeps, projectId: number, stage: Stage
     try {
       await STAGES[stage](deps, project, opts);
     } catch (err) {
-      setState(db, projectId, "failed", { failedFrom: WORKING[stage], error: (err as Error).message || String(err) });
+      // A stage can move through several working states (render → deriving → producing); retry resumes from the one that failed.
+      const at = getProject(db, projectId)?.state;
+      const failedFrom = at && WORKING_STATES.includes(at) ? at : WORKING[stage];
+      setState(db, projectId, "failed", { failedFrom, error: (err as Error).message || String(err) });
     }
   });
 }

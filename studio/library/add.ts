@@ -2,7 +2,8 @@ import { createHash } from "node:crypto";
 import { parseJson, type Db } from "../../server/db/client";
 import type { Config } from "../../server/config";
 import type { ProviderFor } from "../../server/providers/registry";
-import type { AnimateFn, RenderFn } from "../create/render";
+import type { DeriveFn, ProduceFn } from "../create/formats";
+import type { RenderFn } from "../create/render";
 import { studioPaths } from "../paths";
 import type { ReadResult, Source, SourceKind } from "../types";
 import { parseArxivId, readArxiv } from "./arxiv";
@@ -19,7 +20,8 @@ export interface StudioDeps {
   providerFor?: ProviderFor;
   readers?: Partial<{ blog: typeof readBlog; arxiv: typeof readArxiv }>;
   render?: RenderFn;
-  animate?: AnimateFn;
+  derive?: DeriveFn;
+  produce?: ProduceFn;
 }
 
 export type AddInput = { url: string } | { upload: { bytes: Buffer; mime: string; name: string } };

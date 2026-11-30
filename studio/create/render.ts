@@ -1,12 +1,10 @@
-import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { bundle } from "@remotion/bundler";
-import { ensureBrowser, openBrowser, renderMedia, renderStill, selectComposition, type HeadlessBrowser } from "@remotion/renderer";
+import { ensureBrowser, openBrowser, renderStill, selectComposition, type HeadlessBrowser } from "@remotion/renderer";
 import { PDFDocument } from "pdf-lib";
-import type { Motion } from "../style/motion";
 import type { BrandKit, FontChoice } from "../style/store";
-import type { DeckProps } from "../templates/Deck";
 import type { FitReport } from "../templates/fit";
 import type { SlideProps } from "../templates/Slide";
 import type { PresetId, Slide } from "../types";
@@ -25,9 +23,6 @@ export type RenderInput = {
 };
 export type RenderedSlide = { n: number; path: string; fit: FitReport };
 export type RenderFn = (input: RenderInput) => Promise<RenderedSlide[]>;
-export type AnimationInput = Omit<RenderInput, "scale"> & { motion: Motion; onProgress?: (share: number) => void };
-export type AnimationResult = { mp4: string; gif: string; gifNote: string | null };
-export type AnimateFn = (input: AnimationInput) => Promise<AnimationResult>;
 
 const entryPoint = fileURLToPath(new URL("../templates/index.ts", import.meta.url));
 const FIT_PREFIX = "STUDIO_FIT ";
@@ -124,50 +119,6 @@ export async function renderSlides(input: RenderInput): Promise<RenderedSlide[]>
       out.push({ n: p.slide.n, path, fit });
     }
     return out;
-  });
-}
-
-export const MP4_FPS = 30;
-// The GIF composition runs at 24 fps and keeps every 2nd frame: 12 fps.
-const GIF_FPS = 24;
-const GIF_EVERY = 2;
-export const GIF_WIDTHS = [720, 540];
-export const GIF_LIMIT = 15 * 1024 * 1024;
-const MP4_SHARE = 0.8;
-
-/**
- * Renders the whole deck as `<preset>.mp4` (h264, 30 fps, full size) and `<preset>.gif` (12 fps, about 720 px wide).
- * A GIF over 15 MB is made again at 540 px; if that's still over, it's kept with a note.
- */
-export async function renderAnimation(input: AnimationInput, limit = GIF_LIMIT): Promise<AnimationResult> {
-  const width = PRESETS[input.preset].width;
-  return withSlides(input, async ({ serveUrl, browser, props }) => {
-    const media = async (fps: number) => {
-      const inputProps = { slides: props, motion: input.motion, fps } satisfies DeckProps as unknown as Record<string, unknown>;
-      return { inputProps, composition: await selectComposition({ serveUrl, id: "Deck", inputProps, puppeteerInstance: browser }) };
-    };
-    const report = (from: number, span: number) => (p: { progress: number }) => input.onProgress?.(from + span * p.progress);
-
-    const mp4 = join(input.outDir, `${input.preset}.mp4`);
-    const video = await media(MP4_FPS);
-    await renderMedia({ ...video, serveUrl, codec: "h264", outputLocation: mp4, puppeteerInstance: browser, onProgress: report(0, MP4_SHARE) });
-
-    const gif = join(input.outDir, `${input.preset}.gif`);
-    const still = await media(GIF_FPS);
-    let size = 0;
-    for (const [k, w] of GIF_WIDTHS.entries()) {
-      const span = (1 - MP4_SHARE) / GIF_WIDTHS.length;
-      rmSync(gif, { force: true });
-      await renderMedia({
-        ...still, serveUrl, codec: "gif", outputLocation: gif, puppeteerInstance: browser, everyNthFrame: GIF_EVERY, numberOfGifLoops: null,
-        scale: Math.min(1, w / width), onProgress: report(MP4_SHARE + span * k, span),
-      });
-      size = statSync(gif).size;
-      if (size <= limit) break;
-    }
-    input.onProgress?.(1);
-    const gifNote = size > limit ? `GIF is ${(size / 1024 / 1024).toFixed(1)} MB, over the ${Math.round(limit / 1024 / 1024)} MB target.` : null;
-    return { mp4, gif, gifNote };
   });
 }
 

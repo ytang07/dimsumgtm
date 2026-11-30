@@ -7,8 +7,8 @@ import { applyExtracted, extractRules } from "../style/rules";
 import { listRules, type Rule } from "../style/store";
 import { FORMATS, type Format, type PresetId, type Project, type ProjectState, type Slide } from "../types";
 import { PRESETS } from "./presets";
-import { addCheckin, checkFormats, createProject, getOutputFiles, getOutputs, getProject, getSlides, listProjects, ProjectInputError, saveSlides, setAnimate, setChosenAngle, setPresets, setState, type Output } from "./projects";
-import { animateProject, BusyError, exclusive, isBusy, redoSlide, runStage, schedulePreviews, scriptCtx, startAnimation, trackedProvider, type Stage, type StageOpts } from "./runner";
+import { addCheckin, checkFormats, createProject, getOutputFiles, getOutputs, getProject, getSlides, listProjects, ProjectInputError, saveSlides, setChosenAngle, setDiagramNote, setFormats, setPresets, setState, type Output } from "./projects";
+import { BusyError, exclusive, isBusy, redoSlide, runStage, schedulePreviews, scriptCtx, trackedProvider, type Stage, type StageOpts } from "./runner";
 import { carryKept, reviseSlides, SlidesInput, toSlides, withCredits } from "./script";
 import { zodProblem } from "./tool";
 import { checkSlides, headingOf } from "./trace";
@@ -29,7 +29,7 @@ const scriptContext = (p: Project, slides: Slide[]) =>
 const reviewContext = (p: Project, slides: Slide[], n: number) =>
   `Check-in 3 (finished slides) for the carousel "${p.title}". Yujian is commenting on slide ${n}. Slides:\n${slides.map((s) => `${s.n}. ${s.layout}: ${headingOf(s)}`).join("\n")}`;
 
-const RETRY: Partial<Record<ProjectState, Stage>> = { reading: "angles", scripting: "script", rendering: "render" };
+const RETRY: Partial<Record<ProjectState, Stage>> = { reading: "angles", scripting: "script", rendering: "render", deriving: "derive", producing: "derive" };
 const slug = (title: string) => title.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 80) || "carousel";
 
 const plural = (k: number) => `${k} claim${k === 1 ? " is" : "s are"}`;
@@ -37,19 +37,18 @@ const plural = (k: number) => `${k} claim${k === 1 ? " is" : "s are"}`;
 export async function projectRoutes(app: FastifyInstance, deps: StudioDeps) {
   const { db } = deps;
 
-  app.post<{ Body: { title?: string; sourceIds?: unknown; modelId?: unknown; presets?: unknown; animate?: unknown; formats?: unknown; pauseAfterCarousel?: unknown } }>("/api/studio/projects", async (req, reply) => {
+  app.post<{ Body: { title?: string; sourceIds?: unknown; modelId?: unknown; presets?: unknown; formats?: unknown; pauseAfterCarousel?: unknown } }>("/api/studio/projects", async (req, reply) => {
     const b = req.body ?? {};
     const sourceIds = Array.isArray(b.sourceIds) ? b.sourceIds.map(Number).filter(Number.isFinite) : [];
     const modelId = Number(b.modelId);
     if (!Number.isFinite(modelId)) return reply.code(400).send({ error: "Pick a model." });
     if (b.presets !== undefined && !Array.isArray(b.presets)) return reply.code(400).send({ error: "presets must be a list" });
-    if (b.animate !== undefined && typeof b.animate !== "boolean") return reply.code(400).send({ error: "animate must be true or false" });
     const formats = b.formats;
     if (formats !== undefined && (typeof formats !== "object" || formats === null || Object.entries(formats).some(([k, v]) => !(FORMATS as string[]).includes(k) || typeof v !== "boolean")))
       return reply.code(400).send({ error: "formats must map carousel, infographic and diagram to true or false" });
     if (b.pauseAfterCarousel !== undefined && typeof b.pauseAfterCarousel !== "boolean") return reply.code(400).send({ error: "pauseAfterCarousel must be true or false" });
     try {
-      const project = createProject(db, { title: typeof b.title === "string" ? b.title : undefined, sourceIds, modelId, presets: b.presets as PresetId[] | undefined, animate: b.animate, formats: formats as Partial<Record<Format, boolean>> | undefined, pauseAfterCarousel: b.pauseAfterCarousel });
+      const project = createProject(db, { title: typeof b.title === "string" ? b.title : undefined, sourceIds, modelId, presets: b.presets as PresetId[] | undefined, formats: formats as Partial<Record<Format, boolean>> | undefined, pauseAfterCarousel: b.pauseAfterCarousel });
       start(deps, project.id, "angles");
       return project;
     } catch (err) {
@@ -211,17 +210,13 @@ export async function projectRoutes(app: FastifyInstance, deps: StudioDeps) {
     addCheckin(db, project.id, 3, comment);
     let savedRules: Rule[] = [];
     try {
-      const done = await exclusive(project.id, async () => {
+      return await exclusive(project.id, async () => {
         const extracted = await extractRules(trackedProvider(deps, project.id), comment, listRules(db), reviewContext(project, slides, n));
         savedRules = applyExtracted(db, extracted, { projectId: project.id, checkin: 3 });
         // A comment that's only a standing rule still applies to this slide.
         const saved = await redoSlide(deps, getProject(db, project.id)!, n, extracted.pieceOnly.trim() || comment);
-        return { slides: saved, savedRules, motionChanged: !!extracted.settings.motion && Object.keys(extracted.settings.motion).length > 0 };
+        return { slides: saved, outputs: getOutputs(db, project.id), savedRules, derivedStale: getProject(db, project.id)!.derivedStale };
       });
-      // New slides need a new animation; so does a comment that changed how animations move ("slower, no zoom").
-      const { motionChanged, ...rest } = done;
-      const animating = startAnimation(deps, project.id, motionChanged);
-      return { ...rest, outputs: getOutputs(db, project.id), animating };
     } catch (err) {
       if (err instanceof BusyError) return reply.code(409).send({ error: BUSY });
       return reply.code(502).send({ error: (err as Error).message, savedRules });
@@ -245,15 +240,41 @@ export async function projectRoutes(app: FastifyInstance, deps: StudioDeps) {
       }
       setPresets(db, project.id, next);
     }
-    start(deps, project.id, "render");
+    start(deps, project.id, "render", { rerender: true });
     return getProject(db, project.id);
   });
 
-  app.post<{ Params: { id: string } }>("/api/studio/projects/:id/animate", async (req, reply) => {
-    const project = idle(Number(req.params.id), reply, ["review", "done"], "Only finished slides can be animated.");
+  // Check-in after the carousel: go on to the infographic and diagrams, with an optional comment to steer them.
+  app.post<{ Params: { id: string }; Body: { comment?: unknown } | undefined }>("/api/studio/projects/:id/continue", async (req, reply) => {
+    const project = idle(Number(req.params.id), reply, ["carousel"], "The project isn't waiting after its carousel.");
     if (!project) return;
-    setAnimate(db, project.id, true);
-    void exclusive(project.id, () => animateProject(deps, project.id)).catch(() => {});
+    const comment = typeof req.body?.comment === "string" ? req.body.comment.trim() : "";
+    let savedRules: Rule[] = [];
+    try {
+      const note = await exclusive(project.id, async () => {
+        if (!comment) return null;
+        addCheckin(db, project.id, 4, comment);
+        const extracted = await extractRules(trackedProvider(deps, project.id), comment, listRules(db), `After the carousel of "${project.title}", before its infographic and diagrams are made.`);
+        savedRules = applyExtracted(db, extracted, { projectId: project.id, checkin: 4 });
+        // A comment that's only a standing rule still steers this project's infographic and diagrams.
+        const note = extracted.pieceOnly.trim() || comment;
+        setDiagramNote(db, project.id, note);
+        return note;
+      });
+      start(deps, project.id, "derive", { note: note ?? undefined });
+      return { ...getProject(db, project.id)!, busy: true, savedRules };
+    } catch (err) {
+      if (err instanceof BusyError) return reply.code(409).send({ error: BUSY });
+      return reply.code(502).send({ error: (err as Error).message, savedRules });
+    }
+  });
+
+  // Make (or update, after the slides changed) the infographic and diagrams from the current script.
+  app.post<{ Params: { id: string } }>("/api/studio/projects/:id/derive", async (req, reply) => {
+    const project = idle(Number(req.params.id), reply, ["review", "done"], "The infographic and diagrams can only be made from finished slides.");
+    if (!project) return;
+    if (!project.formats.infographic && !project.formats.diagram) setFormats(db, project.id, { ...project.formats, infographic: true, diagram: true });
+    start(deps, project.id, "derive");
     return { ...getProject(db, project.id)!, busy: true };
   });
 

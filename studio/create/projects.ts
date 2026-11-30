@@ -20,8 +20,7 @@ const DEFAULT_FORMATS: Record<Format, boolean> = { carousel: true, infographic: 
 const FORMAT_LABEL: Record<Format, string> = { carousel: "Carousel", infographic: "Infographic", diagram: "Animated diagram" };
 function formatFields(r: any) {
   const formats = { ...DEFAULT_FORMATS, ...parseJson<Partial<Record<Format, boolean>>>(r.formats, {}) };
-  // `animate` is kept for code that still reads it; it is the diagram format.
-  return { formats, pauseAfterCarousel: r.pause_after_carousel === 1, derivedStale: r.derived_stale === 1, diagramNote: r.diagram_note ?? null, animate: formats.diagram };
+  return { formats, pauseAfterCarousel: r.pause_after_carousel === 1, derivedStale: r.derived_stale === 1, diagramNote: r.diagram_note ?? null };
 }
 
 // Every ticked format needs a ticked size that serves it.
@@ -31,7 +30,7 @@ export function checkFormats(formats: Record<Format, boolean>, presets: PresetId
   for (const f of on) if (!presetsFor(presets, f).length) throw new ProjectInputError(`${FORMAT_LABEL[f]} needs a size that serves it.`);
 }
 
-export function createProject(db: Db, input: { title?: string; sourceIds: number[]; modelId: number; presets?: PresetId[]; formats?: Partial<Record<Format, boolean>>; pauseAfterCarousel?: boolean; animate?: boolean }): Project {
+export function createProject(db: Db, input: { title?: string; sourceIds: number[]; modelId: number; presets?: PresetId[]; formats?: Partial<Record<Format, boolean>>; pauseAfterCarousel?: boolean }): Project {
   const ids = [...new Set(input.sourceIds)];
   if (!ids.length) throw new ProjectInputError("Pick at least one source.");
   const sources = ids.map((id) => {
@@ -44,7 +43,7 @@ export function createProject(db: Db, input: { title?: string; sourceIds: number
   const presets = input.presets?.length ? [...new Set(input.presets)] : getBrand(db).settings.defaultPresets;
   const bad = presets.find((p) => !(p in PRESETS));
   if (bad) throw new ProjectInputError(`Unknown preset "${bad}".`);
-  const formats = { ...DEFAULT_FORMATS, ...(input.animate === false && { diagram: false }), ...input.formats };
+  const formats = { ...DEFAULT_FORMATS, ...input.formats };
   checkFormats(formats, presets);
   const title = input.title?.trim() || sources[0].title || sources[0].origin;
   const t = now();
@@ -137,11 +136,6 @@ export function setPresets(db: Db, id: number, presets: PresetId[]): void {
   db.prepare("update studio_projects set presets = ?, updated_at = ? where id = ? and user_id = 'local'").run(json(presets), now(), id);
 }
 
-export function setAnimate(db: Db, id: number, on: boolean): void {
-  const p = getProject(db, id);
-  if (p) setFormats(db, id, { ...p.formats, diagram: on });
-}
-
 export function setFormats(db: Db, id: number, formats: Record<Format, boolean>): void {
   db.prepare("update studio_projects set formats = ?, updated_at = ? where id = ? and user_id = 'local'").run(json(formats), now(), id);
 }
@@ -198,11 +192,9 @@ export function getOutputFiles(db: Db, projectId: number): OutputFile[] {
 export function recoverStudio(db: Db): number {
   return db.transaction(() => {
     db.prepare("update studio_sources set status = 'failed', error = 'Agent Hub stopped while reading this. Press Refresh.' where status = 'reading' and user_id = 'local'").run();
-    // A finished project that was animating keeps its slides; only the animation needs making again.
-    db.prepare("update studio_projects set progress = 'Animation failed: Agent Hub stopped while animating.' where state in ('review', 'done') and progress like 'Animating%' and user_id = 'local'").run();
     return db
       .prepare(
-        "update studio_projects set failed_from = state, state = 'failed', progress = null, error = 'Agent Hub stopped while this was running. Press Retry.', updated_at = ? where state in ('reading', 'scripting', 'rendering') and user_id = 'local'",
+        "update studio_projects set failed_from = state, state = 'failed', progress = null, error = 'Agent Hub stopped while this was running. Press Retry.', updated_at = ? where state in ('reading', 'scripting', 'rendering', 'deriving', 'producing') and user_id = 'local'",
       )
       .run(now()).changes;
   })();
