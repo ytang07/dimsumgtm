@@ -44,7 +44,7 @@ function pageParagraphs(items: any[]): string[][] {
 
 export async function readPdf(bytes: Buffer, origin: string): Promise<ReadResult> {
   const pdfjs = await loadPdfjs();
-  const task = pdfjs.getDocument({ data: new Uint8Array(bytes), disableFontFace: true, useSystemFonts: false, isEvalSupported: false });
+  const task = pdfjs.getDocument({ data: new Uint8Array(bytes), disableFontFace: true, useSystemFonts: false });
   let doc;
   try {
     doc = await task.promise;
