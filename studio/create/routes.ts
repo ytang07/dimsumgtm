@@ -7,8 +7,8 @@ import { applyExtracted, extractRules } from "../style/rules";
 import { listRules, type Rule } from "../style/store";
 import type { PresetId, Project, ProjectState, Slide } from "../types";
 import { PRESETS } from "./presets";
-import { addCheckin, createProject, getOutputFiles, getOutputs, getProject, getSlides, listProjects, ProjectInputError, saveSlides, setChosenAngle, setPresets, setState } from "./projects";
-import { BusyError, exclusive, isBusy, redoSlide, runStage, schedulePreviews, scriptCtx, trackedProvider, type Stage, type StageOpts } from "./runner";
+import { addCheckin, createProject, getOutputFiles, getOutputs, getProject, getSlides, listProjects, ProjectInputError, saveSlides, setAnimate, setChosenAngle, setPresets, setState, type Output } from "./projects";
+import { animateProject, BusyError, exclusive, isBusy, redoSlide, runStage, schedulePreviews, scriptCtx, startAnimation, trackedProvider, type Stage, type StageOpts } from "./runner";
 import { carryKept, reviseSlides, SlidesInput, toSlides, withCredits } from "./script";
 import { zodProblem } from "./tool";
 import { checkSlides, headingOf } from "./trace";
@@ -16,6 +16,8 @@ import { checkSlides, headingOf } from "./trace";
 const BUSY = "This project is already working on a step.";
 
 // Stages run in the background; their failures are stored on the project.
+const MIME: Record<Output["kind"], string> = { png: "image/png", preview: "image/png", pdf: "application/pdf", mp4: "video/mp4", gif: "image/gif" };
+
 const start = (deps: StudioDeps, id: number, stage: Stage, opts?: StageOpts) => void runStage(deps, id, stage, opts).catch(() => {});
 
 const anglesContext = (p: Project) =>
@@ -35,14 +37,15 @@ const plural = (k: number) => `${k} claim${k === 1 ? " is" : "s are"}`;
 export async function projectRoutes(app: FastifyInstance, deps: StudioDeps) {
   const { db } = deps;
 
-  app.post<{ Body: { title?: string; sourceIds?: unknown; modelId?: unknown; presets?: unknown } }>("/api/studio/projects", async (req, reply) => {
+  app.post<{ Body: { title?: string; sourceIds?: unknown; modelId?: unknown; presets?: unknown; animate?: unknown } }>("/api/studio/projects", async (req, reply) => {
     const b = req.body ?? {};
     const sourceIds = Array.isArray(b.sourceIds) ? b.sourceIds.map(Number).filter(Number.isFinite) : [];
     const modelId = Number(b.modelId);
     if (!Number.isFinite(modelId)) return reply.code(400).send({ error: "Pick a model." });
     if (b.presets !== undefined && !Array.isArray(b.presets)) return reply.code(400).send({ error: "presets must be a list" });
+    if (b.animate !== undefined && typeof b.animate !== "boolean") return reply.code(400).send({ error: "animate must be true or false" });
     try {
-      const project = createProject(db, { title: typeof b.title === "string" ? b.title : undefined, sourceIds, modelId, presets: b.presets as PresetId[] | undefined });
+      const project = createProject(db, { title: typeof b.title === "string" ? b.title : undefined, sourceIds, modelId, presets: b.presets as PresetId[] | undefined, animate: b.animate });
       start(deps, project.id, "angles");
       return project;
     } catch (err) {
@@ -56,7 +59,7 @@ export async function projectRoutes(app: FastifyInstance, deps: StudioDeps) {
   app.get<{ Params: { id: string } }>("/api/studio/projects/:id", async (req, reply) => {
     const project = getProject(db, Number(req.params.id));
     if (!project) return reply.code(404).send({ error: "Not found" });
-    return { ...project, slides: getSlides(db, project.id), outputs: getOutputs(db, project.id) };
+    return { ...project, busy: isBusy(project.id), slides: getSlides(db, project.id), outputs: getOutputs(db, project.id) };
   });
 
   app.post<{ Params: { id: string }; Body: { pick?: unknown; comment?: unknown; more?: unknown } }>("/api/studio/projects/:id/angles", async (req, reply) => {
@@ -204,13 +207,15 @@ export async function projectRoutes(app: FastifyInstance, deps: StudioDeps) {
     addCheckin(db, project.id, 3, comment);
     let savedRules: Rule[] = [];
     try {
-      return await exclusive(project.id, async () => {
+      const done = await exclusive(project.id, async () => {
         const extracted = await extractRules(trackedProvider(deps, project.id), comment, listRules(db), reviewContext(project, slides, n));
         savedRules = applyExtracted(db, extracted, { projectId: project.id, checkin: 3 });
         // A comment that's only a standing rule still applies to this slide.
         const saved = await redoSlide(deps, getProject(db, project.id)!, n, extracted.pieceOnly.trim() || comment);
-        return { slides: saved, outputs: getOutputs(db, project.id), savedRules };
+        return { slides: saved, savedRules };
       });
+      const animating = startAnimation(deps, project.id);
+      return { ...done, outputs: getOutputs(db, project.id), animating };
     } catch (err) {
       if (err instanceof BusyError) return reply.code(409).send({ error: BUSY });
       return reply.code(502).send({ error: (err as Error).message, savedRules });
@@ -231,11 +236,19 @@ export async function projectRoutes(app: FastifyInstance, deps: StudioDeps) {
     return getProject(db, project.id);
   });
 
+  app.post<{ Params: { id: string } }>("/api/studio/projects/:id/animate", async (req, reply) => {
+    const project = idle(Number(req.params.id), reply, ["review", "done"], "Only finished slides can be animated.");
+    if (!project) return;
+    setAnimate(db, project.id, true);
+    void exclusive(project.id, () => animateProject(deps, project.id)).catch(() => {});
+    return { ...getProject(db, project.id)!, busy: true };
+  });
+
   app.post<{ Params: { id: string } }>("/api/studio/projects/:id/branch", async (req, reply) => {
     const project = getProject(db, Number(req.params.id));
     if (!project) return reply.code(404).send({ error: "Not found" });
     try {
-      const branch = createProject(db, { title: `${project.title} (branch)`, sourceIds: project.sourceIds, modelId: project.modelId, presets: project.presets });
+      const branch = createProject(db, { title: `${project.title} (branch)`, sourceIds: project.sourceIds, modelId: project.modelId, presets: project.presets, animate: project.animate });
       start(deps, branch.id, "angles");
       return branch;
     } catch (err) {
@@ -254,7 +267,7 @@ export async function projectRoutes(app: FastifyInstance, deps: StudioDeps) {
   app.get<{ Params: { id: string; outputId: string } }>("/api/studio/projects/:id/outputs/:outputId", async (req, reply) => {
     const out = getOutputFiles(db, Number(req.params.id)).find((o) => o.id === Number(req.params.outputId));
     if (!out || !existsSync(out.path)) return reply.code(404).send({ error: "Not found" });
-    return reply.type(out.kind === "pdf" ? "application/pdf" : "image/png").send(createReadStream(out.path));
+    return reply.type(MIME[out.kind]).send(createReadStream(out.path));
   });
 
   app.get<{ Params: { id: string } }>("/api/studio/projects/:id/download", async (req, reply) => {
@@ -262,8 +275,8 @@ export async function projectRoutes(app: FastifyInstance, deps: StudioDeps) {
     if (!project) return reply.code(404).send({ error: "Not found" });
     const outs = getOutputFiles(db, project.id).filter((o) => o.kind !== "preview" && existsSync(o.path));
     if (!outs.length) return reply.code(404).send({ error: "Nothing has been rendered yet." });
-    // PNGs are already compressed; storing them keeps the zip fast.
-    const files: Zippable = Object.fromEntries(outs.map((o) => [o.kind === "pdf" ? `${o.preset}.pdf` : `${o.preset}/${o.slideN}.png`, [new Uint8Array(readFileSync(o.path)), { level: 0 }]]));
+    // PNGs, MP4s and GIFs are already compressed; storing them keeps the zip fast.
+    const files: Zippable = Object.fromEntries(outs.map((o) => [o.kind === "png" ? `${o.preset}/${o.slideN}.png` : `${o.preset}.${o.kind}`, [new Uint8Array(readFileSync(o.path)), { level: 0 }]]));
     return reply
       .type("application/zip")
       .header("content-disposition", `attachment; filename="${slug(project.title)}.zip"`)

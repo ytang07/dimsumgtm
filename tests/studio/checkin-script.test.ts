@@ -53,7 +53,7 @@ async function library(turns: Turn[], fail?: string) {
   const model = createModel(db, { name: "M", provider: "anthropic", model: "m" });
   const provider = scriptedProvider(turns);
   const stub = stubRender(fail);
-  const deps = { db, config, providerFor: (): ModelProvider => provider, render: stub.render };
+  const deps = { db, config, providerFor: (): ModelProvider => provider, render: stub.render, animate: async () => { throw new Error("no animation in these tests"); } };
   const app = Fastify();
   await app.register(async (a) => studioRoutes(a, deps));
   const add = (origin: string, paragraphs: string[]) => {

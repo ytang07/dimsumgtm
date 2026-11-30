@@ -141,6 +141,8 @@ const NO_FIT: FitReport = { overflow: [], shrunk: [], figureTooSmall: false };
 const projectDir = (deps: StudioDeps, projectId: number) => join(studioPaths(deps.config.studioDir).projects, String(projectId));
 const outDir = (deps: StudioDeps, projectId: number) => join(projectDir(deps, projectId), "out");
 const renderer = async (deps: StudioDeps) => deps.render ?? (await import("./render")).renderSlides;
+const animator = async (deps: StudioDeps) => deps.animate ?? (await import("./render")).renderAnimation;
+const ANIMATION = "kind in ('mp4', 'gif')";
 
 // Each preset's latest render, by slide number.
 type Rendered = Map<PresetId, Map<number, RenderedSlide>>;
@@ -214,8 +216,71 @@ async function writeOutputs(deps: StudioDeps, projectId: number, slideCount: num
     const add = db.prepare("insert into studio_outputs (project_id, preset, kind, slide_n, path, created_at) values (?, ?, ?, ?, ?, ?)");
     rows.forEach((r) => add.run(projectId, r.preset, r.kind, r.n, r.path, now()));
   })();
-  const keep = new Set(rows.map((r) => r.path));
+  const keep = new Set([...rows.map((r) => r.path), ...animationPaths(db, projectId)]);
   for (const f of readdirSync(dir)) if (!keep.has(join(dir, f))) rmSync(join(dir, f), { force: true });
+}
+
+const animationPaths = (db: Db, projectId: number) => getOutputFiles(db, projectId).filter((o) => o.kind === "mp4" || o.kind === "gif").map((o) => o.path);
+
+// An animation of slides that have since changed would be out of date, so it goes.
+function dropAnimation(db: Db, projectId: number): void {
+  const paths = animationPaths(db, projectId);
+  db.prepare(`delete from studio_outputs where project_id = ? and ${ANIMATION}`).run(projectId);
+  for (const p of paths) rmSync(p, { force: true });
+}
+
+/**
+ * Renders the MP4 and GIF of the project's slides at its first preset and swaps them in. Runs inside the caller's project lock.
+ * Never throws: on failure the old animation is dropped and the returned message (also left in progress) says why.
+ */
+export async function animateProject(deps: StudioDeps, projectId: number): Promise<string | null> {
+  const { db } = deps;
+  const project = getProject(db, projectId);
+  if (!project) return null;
+  const preset = project.presets[0];
+  try {
+    setProgress(db, projectId, "Animating (0%)");
+    const animate = await animator(deps);
+    const dir = outDir(deps, projectId);
+    const staging = join(projectDir(deps, projectId), "staging-animation");
+    rmSync(staging, { recursive: true, force: true });
+    try {
+      let shown = 0;
+      const made = await animate({
+        slides: getSlides(db, projectId), kit: getBrand(db).kit, preset, outDir: staging, motion: getBrand(db).settings.motion, ...resolvers(db),
+        onProgress: (share) => {
+          const pct = Math.floor(share * 100);
+          if (pct >= shown + 5) setProgress(db, projectId, `Animating (${(shown = pct)}%)`);
+        },
+      });
+      dropAnimation(db, projectId);
+      mkdirSync(dir, { recursive: true });
+      const files = { mp4: join(dir, basename(made.mp4)), gif: join(dir, basename(made.gif)) };
+      renameSync(made.mp4, files.mp4);
+      renameSync(made.gif, files.gif);
+      const add = db.prepare("insert into studio_outputs (project_id, preset, kind, slide_n, path, note, created_at) values (?, ?, ?, null, ?, ?, ?)");
+      db.transaction(() => {
+        add.run(projectId, preset, "mp4", files.mp4, null, now());
+        add.run(projectId, preset, "gif", files.gif, made.gifNote, now());
+      })();
+    } finally {
+      rmSync(staging, { recursive: true, force: true });
+    }
+    setProgress(db, projectId, null);
+    return null;
+  } catch (err) {
+    dropAnimation(db, projectId);
+    const failure = `Animation failed: ${(err as Error).message || String(err)}`;
+    setProgress(db, projectId, failure);
+    return failure;
+  }
+}
+
+// After the slides changed: a fresh animation when the project wants one, otherwise none (an old one would be out of date).
+async function refreshAnimation(deps: StudioDeps, project: Project): Promise<string | null> {
+  if (project.animate) return animateProject(deps, project.id);
+  dropAnimation(deps.db, project.id);
+  return null;
 }
 
 // A slide the review changed whose claims no longer trace is shown at check-in 3 instead of blocking it.
@@ -276,7 +341,9 @@ async function render(deps: StudioDeps, project: Project, _opts: StageOpts) {
     slides = saveSlides(db, id, slides.map((s) => withSourceNote(s, problems.filter((p) => p.n === s.n).map((p) => p.issue))));
     await writeOutputs(deps, id, slides.length, rendered, staging);
   });
-  setState(db, id, "review");
+  // The PNGs and PDF stand on their own: a failed animation is shown at check-in 3, not a failed render.
+  const failure = await refreshAnimation(deps, project);
+  setState(db, id, "review", { progress: failure ?? undefined });
 }
 
 // Check-in 3: revises slide n from Yujian's comment, re-renders what changed for every preset and rebuilds the PDFs.
@@ -286,13 +353,23 @@ export async function redoSlide(deps: StudioDeps, project: Project, n: number, i
   const next = await reviseSlides(trackedProvider(deps, project.id), scriptCtx(db, project), slides, instruction, [n]);
   const changed = changedAt(slides, next);
   const rendered = renderedFromOutputs(db, project);
-  return withStaging(deps, project.id, async (staging) => {
+  const saved = await withStaging(deps, project.id, async (staging) => {
     const fresh = await renderInto(deps, staging, next, rendered, changed);
     const found = deterministicIssues(next, fresh, getBrand(db).kit);
     const saved = saveSlides(db, project.id, next.map((s) => (changed.has(s.n) ? withSourceNote(s, [...new Set(found.filter((p) => p.n === s.n).map((p) => p.issue))], true) : s)));
     await writeOutputs(deps, project.id, saved.length, rendered, staging);
     return saved;
   });
+  if (changed.size) dropAnimation(db, project.id); // made again in the background, after the redo returns
+  return saved;
+}
+
+// Animates in the background under the project lock, unless the project wants no animation, already has one, or is busy.
+export function startAnimation(deps: StudioDeps, projectId: number): boolean {
+  const project = getProject(deps.db, projectId);
+  if (!project?.animate || isBusy(projectId) || animationPaths(deps.db, projectId).length) return false;
+  void exclusive(projectId, () => animateProject(deps, projectId)).catch(() => {});
+  return true;
 }
 
 const STAGES: Record<Stage, (deps: StudioDeps, project: Project, opts: StageOpts) => Promise<void>> = { angles, script, render };
