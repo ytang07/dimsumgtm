@@ -192,6 +192,10 @@ export function getOutputFiles(db: Db, projectId: number): OutputFile[] {
 export function recoverStudio(db: Db): number {
   return db.transaction(() => {
     db.prepare("update studio_sources set status = 'failed', error = 'Agent Hub stopped while reading this. Press Refresh.' where status = 'reading' and user_id = 'local'").run();
+    // A finished project that was making its video in the background (after a diagram redo) keeps everything else; the video needs making again.
+    db.prepare(
+      "update studio_projects set progress = 'Video failed: Agent Hub stopped while making the video.' where state in ('review', 'done') and (progress like 'Making the video%' or progress like 'Checking the diagrams%' or progress like 'Fixing diagram%') and user_id = 'local'",
+    ).run();
     return db
       .prepare(
         "update studio_projects set failed_from = state, state = 'failed', progress = null, error = 'Agent Hub stopped while this was running. Press Retry.', updated_at = ? where state in ('reading', 'scripting', 'rendering', 'deriving', 'producing') and user_id = 'local'",

@@ -53,3 +53,12 @@ describe("layoutDiagram", () => {
     expect(await layoutDiagram(d, { width: 1080, height: 1350 })).toEqual(await layoutDiagram(d, { width: 1080, height: 1350 }));
   });
 });
+
+describe("density at every video size", () => {
+  it("a tall chain fits 9:16 but is too dense at 4:5", async () => {
+    const chain = Array.from({ length: 9 }, (_, i) => node(`s${i}`, `Step number ${i} of the long pipeline`));
+    const d = diagram(chain, chain.slice(1).map((n, i): [string, string] => [chain[i].id, n.id]));
+    expect((await layoutDiagram(d, { width: 1080, height: 1920 })).dense).toBe(false);
+    expect((await layoutDiagram(d, { width: 1080, height: 1350 })).dense).toBe(true);
+  });
+});

@@ -18,7 +18,7 @@ import type { FitReport, RenderedSlide, RenderInput } from "./render";
 import { CHECK_SOURCE, deterministicIssues, reportOnly, reviewSlides, type Problem } from "./review";
 import { reviseSlides, RevisionRefusedError, writeScript, type ScriptCtx } from "./script";
 
-export type Stage = "angles" | "script" | "render" | "derive";
+export type Stage = "angles" | "script" | "render" | "derive" | "produce";
 // rerender: a re-render at check-in 3, which re-makes the formats from their existing specs instead of planning them again.
 export type StageOpts = { feedback?: { comment: string; previous: Angle[] }; note?: string; rerender?: boolean };
 
@@ -28,8 +28,8 @@ export class BusyError extends Error {
   }
 }
 
-const WORKING: Record<Stage, ProjectState> = { angles: "reading", script: "scripting", render: "rendering", derive: "deriving" };
-const PROGRESS: Record<Stage, string> = { angles: "Reading the sources", script: "Writing the script", render: "Rendering slides", derive: "Planning the infographic and diagrams" };
+const WORKING: Record<Stage, ProjectState> = { angles: "reading", script: "scripting", render: "rendering", derive: "deriving", produce: "producing" };
+const PROGRESS: Record<Stage, string> = { angles: "Reading the sources", script: "Writing the script", render: "Rendering slides", derive: "Planning the infographic and diagrams", produce: "Making the infographic and video" };
 const WORKING_STATES: ProjectState[] = ["reading", "scripting", "rendering", "deriving", "producing"];
 
 // One stage (or other change to the script) at a time per project, in this process.
@@ -283,6 +283,11 @@ async function derive(deps: StudioDeps, project: Project, opts: StageOpts) {
   await deriveThenProduce(deps, project.id, opts.note ?? project.diagramNote);
 }
 
+// Makes the infographic and video again from their existing plans (a retry after the making failed).
+async function produceStage(deps: StudioDeps, project: Project) {
+  await produce(deps, project.id);
+}
+
 // Renders and self-reviews the carousel at its sizes; returns whether a fix round changed the slides.
 async function renderCarousel(deps: StudioDeps, project: Project): Promise<boolean> {
   const { db } = deps;
@@ -345,7 +350,7 @@ export async function redoSlide(deps: StudioDeps, project: Project, n: number, i
   return saved;
 }
 
-const STAGES: Record<Stage, (deps: StudioDeps, project: Project, opts: StageOpts) => Promise<void>> = { angles, script, render, derive };
+const STAGES: Record<Stage, (deps: StudioDeps, project: Project, opts: StageOpts) => Promise<void>> = { angles, script, render, derive, produce: produceStage };
 
 // Resolves once the stage has finished or failed; a failure is stored on the project, not thrown.
 export async function runStage(deps: StudioDeps, projectId: number, stage: Stage, opts: StageOpts = {}): Promise<void> {

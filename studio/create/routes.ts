@@ -12,7 +12,7 @@ import { addCheckin, checkFormats, createProject, getOutputFiles, getOutputs, ge
 import { getModel } from "../../server/providers/registry";
 import { getImages } from "../library/store";
 import { reviseDiagram } from "./diagrams";
-import { checkDiagrams, makeDiagramVideo, makeInfographic } from "./formats";
+import { checkDiagrams, hasSpecs, makeDiagramVideo, makeInfographic } from "./formats";
 import { reviseInfographic } from "./infographic";
 import { BusyError, exclusive, isBusy, redoSlide, runStage, schedulePreviews, scriptCtx, trackedProvider, type Stage, type StageOpts } from "./runner";
 import { carryKept, reviseSlides, SlidesInput, toSlides, withCredits } from "./script";
@@ -35,7 +35,7 @@ const scriptContext = (p: Project, slides: Slide[]) =>
 const reviewContext = (p: Project, slides: Slide[], n: number) =>
   `Check-in 3 (finished slides) for the carousel "${p.title}". Yujian is commenting on slide ${n}. Slides:\n${slides.map((s) => `${s.n}. ${s.layout}: ${headingOf(s)}`).join("\n")}`;
 
-const RETRY: Partial<Record<ProjectState, Stage>> = { reading: "angles", scripting: "script", rendering: "render", deriving: "derive", producing: "derive" };
+const RETRY: Partial<Record<ProjectState, Stage>> = { reading: "angles", scripting: "script", rendering: "render", deriving: "derive", producing: "produce" };
 const slug = (title: string) => title.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 80) || "carousel";
 
 const plural = (k: number) => `${k} claim${k === 1 ? " is" : "s are"}`;
@@ -201,7 +201,8 @@ export async function projectRoutes(app: FastifyInstance, deps: StudioDeps) {
     if (!project) return;
     const stage = project.failedFrom && RETRY[project.failedFrom];
     if (!stage) return reply.code(409).send({ error: "This project can't tell which step to retry." });
-    start(deps, project.id, stage);
+    // Plans exist only once the first render has gone through, so a render that failed with plans in place was a re-render.
+    start(deps, project.id, stage, stage === "render" && hasSpecs(db, project.id) ? { rerender: true } : {});
     return getProject(db, project.id);
   });
 
@@ -279,7 +280,14 @@ export async function projectRoutes(app: FastifyInstance, deps: StudioDeps) {
   app.post<{ Params: { id: string } }>("/api/studio/projects/:id/derive", async (req, reply) => {
     const project = idle(Number(req.params.id), reply, ["review", "done"], "The infographic and diagrams can only be made from finished slides.");
     if (!project) return;
-    if (!project.formats.infographic && !project.formats.diagram) setFormats(db, project.id, { ...project.formats, infographic: true, diagram: true });
+    const formats = project.formats.infographic || project.formats.diagram ? project.formats : { ...project.formats, infographic: true, diagram: true };
+    try {
+      checkFormats(formats, project.presets);
+    } catch (err) {
+      if (err instanceof ProjectInputError) return reply.code(400).send({ error: err.message });
+      throw err;
+    }
+    if (formats !== project.formats) setFormats(db, project.id, formats);
     start(deps, project.id, "derive");
     return { ...getProject(db, project.id)!, busy: true };
   });

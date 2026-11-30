@@ -116,7 +116,7 @@ describe("the formats pipeline", () => {
     await whenIdle(t.id);
     expect(await t.get()).toMatchObject({ state: "review" });
     expect(t.stub.calls).toHaveLength(1); // the carousel wasn't rendered again
-    expect(t.formats.derives).toHaveLength(2);
+    expect(t.formats.derives).toHaveLength(1); // nor planned again: only the making is retried
   });
 
   it("on boot, a project cut off while planning or making is marked failed", async () => {
@@ -423,5 +423,76 @@ describe("what the visual checks are told", () => {
       expect(sys, tool).toContain("photos");
     }
     expect(reqsFor(t.provider, "review_diagrams")[0].system).toContain("Yujian's writing rules apply to the carousel's text, not to diagrams");
+  });
+});
+
+describe("final review fixes", () => {
+  it("retrying a failed re-render re-makes from the plans instead of planning again", async () => {
+    const t = await setup({}, { pauseAfterCarousel: false });
+    await t.approve();
+    t.stub.fail.message = "Chrome crashed";
+    await t.post("/rerender");
+    await whenIdle(t.id);
+    expect(await t.get()).toMatchObject({ state: "failed", failedFrom: "rendering" });
+    t.stub.fail.message = "";
+    await t.post("/retry");
+    await whenIdle(t.id);
+    expect(await t.get()).toMatchObject({ state: "review" });
+    expect(t.formats.derives).toHaveLength(1);
+    expect(t.formats.produces).toBe(2);
+  });
+
+  it("retrying after a failed render of the formats doesn't plan them again", async () => {
+    const t = await setup({});
+    t.formats.fail.produce = "Chrome crashed";
+    await t.approve();
+    t.formats.fail.produce = "";
+    await t.post("/retry");
+    await whenIdle(t.id);
+    expect(await t.get()).toMatchObject({ state: "review" });
+    expect(t.formats.derives).toHaveLength(1);
+    expect(t.formats.produces).toBe(2);
+  });
+
+  it("Make infographic and diagrams refuses sizes that can't hold them", async () => {
+    const t = await setup({}, { presets: ["square"], formats: { carousel: true, infographic: false, diagram: false } });
+    await t.approve();
+    const res = await t.post("/derive");
+    expect(res.statusCode).toBe(400);
+    expect(res.json().error).toBe("Infographic needs a size that serves it.");
+    expect(t.formats.derives).toHaveLength(0);
+  });
+
+  it("checks density at every video size, not just the first ticked", async () => {
+    const tall = (req: any) => {
+      const ids = passageIdsIn(req);
+      const nodes = Array.from({ length: 9 }, (_, i) => ({ id: `s${i}`, label: `Step ${i} of the long pipeline`, kind: "process", passageIds: ids }));
+      return [call("write_diagram", { title: "Tall", nodes, edges: nodes.slice(1).map((n, i) => ({ from: nodes[i].id, to: n.id })), steps: [{ nodeIds: nodes.slice(0, 5).map((n) => n.id), edgeIds: [], caption: "Evals ran in a loop.", passageIds: ids }, { nodeIds: nodes.slice(5).map((n) => n.id), edgeIds: [], caption: "Errors fell.", passageIds: ids }] })];
+    };
+    const t = await setup(
+      { plan_diagrams: [[call("plan_diagrams", { diagrams: [{ title: "Tall", focus: "f" }] })]], write_diagram: [tall] },
+      { presets: ["shorts-9x16", "carousel-4x5"], formats: { carousel: true, infographic: false, diagram: true } },
+    );
+    delete t.deps.derive;
+    delete t.deps.produce;
+    const png = (input: any) => {
+      mkdirSync(input.outDir, { recursive: true });
+      const p = join(input.outDir, `${input.preset}-x.png`);
+      writeFileSync(p, PNG);
+      return p;
+    };
+    t.deps.renderDiagramStills = async (input) => input.diagrams.map(() => png(input));
+    t.deps.renderDiagramVideo = async (input) => ({ mp4: png(input), gif: null, gifNote: null, frames: 1 });
+    await t.approve();
+    expect((await t.get()).diagrams[0].issues).toContain("Diagram too dense at 4:5 · Instagram, LinkedIn");
+    expect(reqsFor(t.provider, "write_diagram").length).toBeGreaterThan(1);
+  });
+
+  it("on boot, a video cut off after a redo says it failed", async () => {
+    const t = await setup({});
+    await t.approve();
+    t.db.prepare("update studio_projects set progress = 'Making the video (40%)' where id = ?").run(t.id);
+    recoverStudio(t.db);
+    expect(await t.get()).toMatchObject({ state: "review", progress: "Video failed: Agent Hub stopped while making the video." });
   });
 });

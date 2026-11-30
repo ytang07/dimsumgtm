@@ -73,7 +73,6 @@ export async function checkDiagrams(deps: StudioDeps, project: Project, review: 
   const { db } = deps;
   let diagrams = getDiagrams(db, project.id);
   const preset = diagramPresets(project)[0];
-  const size = { width: PRESETS[preset].width, height: PRESETS[preset].height };
   const kit = getBrand(db).kit;
   const renderStills = await stillsRenderer(deps);
   const vision = getModel(db, project.modelId)?.caps.vision !== false;
@@ -84,7 +83,12 @@ export async function checkDiagrams(deps: StudioDeps, project: Project, review: 
   mkdirSync(staging, { recursive: true });
   const problemsOf = async (ds: Diagram[], stills: string[]) => {
     const found = new Map<number, string[]>(ds.map((d) => [d.n, [...d.issues]]));
-    for (const d of ds) if ((await layoutDiagram(d, size)).dense) found.get(d.n)!.push(TOO_DENSE);
+    // Every video size, not just the one the stills are rendered at: a diagram that fits 9:16 can be too dense at 4:5.
+    for (const d of ds) {
+      for (const p of diagramPresets(project)) {
+        if ((await layoutDiagram(d, { width: PRESETS[p].width, height: PRESETS[p].height })).dense) found.get(d.n)!.push(`${TOO_DENSE} at ${PRESETS[p].label}`);
+      }
+    }
     if (review === "full" && vision) {
       const figure = (d: Diagram) => images.find((i) => i.id === d.sourceImageId)?.path ?? null;
       for (const p of await reviewDiagrams(provider, ds.map((d, i) => ({ d, still: stills[i], figure: figure(d) })), listRules(db), kit)) found.get(p.n)?.push(p.issue);
