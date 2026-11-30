@@ -51,13 +51,13 @@ export function DiagramScene(props: { d: Diagram; laid: Laid; note: string | nul
   const frame = props.at ?? current;
   const k = SPEED_FACTOR[motion.speed];
 
+  // The title card is still: the video's first frame is its thumbnail.
   if (frame < timing.title) {
-    const t = ease(clamp01(frame / (ENTER * k)));
     return (
       <AbsoluteFill style={{ background: "var(--primary)", padding: 96 * s, justifyContent: "center", gap: 32 * s, "--fg": "var(--surface)" } as CSSProperties}>
         <div style={{ width: 120 * s, height: 12 * s, borderRadius: 6 * s, background: "var(--accent)" }} />
-        <div style={{ ...headline, fontSize: 84 * s, opacity: t }}>{d.title}</div>
-        <div style={{ ...body, fontSize: 36 * s, color: "var(--surface)", opacity: 0.85 * t }}>{props.note ?? "How it works"}</div>
+        <div style={{ ...headline, fontSize: 84 * s }}>{d.title}</div>
+        <div style={{ ...body, fontSize: 36 * s, color: "var(--surface)", opacity: 0.85 }}>{props.note ?? "How it works"}</div>
       </AbsoluteFill>
     );
   }

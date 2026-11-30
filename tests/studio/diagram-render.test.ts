@@ -2,6 +2,7 @@ import { mkdirSync, openSync, readSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import sharp from "sharp";
+import { openBrowser, renderStill, selectComposition } from "@remotion/renderer";
 import { beforeAll, describe, expect, it } from "vitest";
 import { layoutDiagram } from "../../studio/create/layout";
 import { getBundle, renderDiagramStills, renderDiagramVideo } from "../../studio/create/render";
@@ -67,6 +68,22 @@ describe("rendering diagrams", () => {
     expect(r.gifNote).toBeNull();
     expect(seen.at(-1)).toBe(1);
   }, 300_000);
+
+  it("opens on a finished title card, so the video's thumbnail isn't blank", async () => {
+    const serveUrl = await getBundle();
+    const browser = await openBrowser("chrome");
+    try {
+      const size = { width: 1080, height: 1350 };
+      const inputProps = { diagrams: [{ d: loop, laid: await layoutDiagram(loop, size), note: null }], brand: { kit: DEFAULT_KIT, logoUrl: null, headshotUrl: null, fontUrls: {} }, preset: size, motion: DEFAULT_MOTION, fps: 30, outro: false };
+      const composition = await selectComposition({ serveUrl, id: "DiagramVideo", inputProps, puppeteerInstance: browser });
+      const [a, b] = [join(outDir, "title-0.png"), join(outDir, "title-30.png")];
+      for (const [frame, output] of [[0, a], [30, b]] as const) await renderStill({ composition, serveUrl, inputProps, output, frame, imageFormat: "png", puppeteerInstance: browser });
+      const [x, y] = await Promise.all([a, b].map((p) => sharp(p).raw().toBuffer()));
+      expect(x.equals(y)).toBe(true);
+    } finally {
+      await browser.close({ silent: true });
+    }
+  }, 180_000);
 
   it("renders each diagram's final frame with every box drawn", async () => {
     const [path] = await renderDiagramStills({ diagrams: [loop], notes: ["Redrawn from ReAct, Figure 1"], kit: DEFAULT_KIT, preset: "carousel-4x5", outDir, motion: DEFAULT_MOTION, resolveAsset: noAssets });
