@@ -20,6 +20,9 @@ export const TAKE_SHARE = 0.6;
 // Only reported too: the slides still go to check-in 3 with their text-fit checks.
 const SKIPPED = "Visual check skipped: ";
 export const NO_VISION = `${SKIPPED}this model can't see images`;
+// What "colors outside the brand" doesn't cover: the themes mix tints of the brand colors, and photos and figures keep their own colors.
+const COLOR_NOTE = "Tints of the brand colors (lighter or darker mixes) are part of the brand. Never flag the colors of photos, the headshot, the logo or a source figure.";
+
 export const reportOnly = (issue: string) => issue === NO_LOGO || issue === NO_HEADSHOT || issue === NO_FIGURE_VISION || issue.startsWith(SKIPPED);
 const skipped = (err: unknown): string => {
   const why = ((err as Error)?.message || String(err)).split("\n")[0].trim();
@@ -66,6 +69,7 @@ const SYSTEM = [
   "Compare each slide image with its script and with Yujian's style rules and brand colors.",
   "List only problems a reader would notice: text cut off, crowded or hard to read, overlapping parts, colors outside the brand, a figure too small to read, text that differs from the script, or a broken style rule.",
   "Don't list a slide that is fine, and don't suggest taste changes.",
+  COLOR_NOTE,
 ].join("\n");
 
 const downscaled = async (path: string): Promise<Part> => ({
@@ -146,6 +150,7 @@ export async function reviewInfographic(provider: ModelProvider, info: Infograph
       system: [
         "You check Yujian's one-page infographic before he sees it. The same page is rendered at each size shown.",
         "List only problems a reader would notice: text cut off, crowded or hard to read, overlapping parts, colors outside the brand, text that differs from the spec, or a broken style rule.",
+        COLOR_NOTE,
       ].join("\n"),
       user: [`Yujian's style rules:\n${rulesText(rules)}`, "", `Brand colors: ${Object.entries(kit.colors).map(([r, hex]) => `${r} ${hex}`).join(", ")}`, "", `Spec:\n${JSON.stringify({ title, subtitle, points: points.map(({ label, text }) => ({ label, text })), stat: stat && { value: stat.value, label: stat.label }, take }, null, 1)}`].join("\n"),
       parts,
@@ -201,6 +206,8 @@ export async function reviewDiagrams(
         "You check the diagrams of Yujian's short video before he sees them. Each is shown finished; a redraw is shown with the original figure it redraws.",
         "For a redraw, list boxes the original has that the redraw misses, boxes the redraw has that the original doesn't, and arrows that point the wrong way or connect the wrong boxes.",
         "For every diagram, list labels that are hard to read, crowded or overlapping parts, and colors outside the brand.",
+        COLOR_NOTE,
+        "Yujian's writing rules apply to the carousel's text, not to diagrams: judge only the rules about how things look.",
       ].join("\n"),
       user: [`Yujian's style rules:\n${rulesText(rules)}`, "", `Brand colors: ${Object.entries(kit.colors).map(([r, hex]) => `${r} ${hex}`).join(", ")}`, "", `Diagrams:\n${JSON.stringify(spec, null, 1)}`].join("\n"),
       parts,

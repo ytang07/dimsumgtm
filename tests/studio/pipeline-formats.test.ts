@@ -394,3 +394,34 @@ describe("making the diagram video", () => {
     expect((await t.post("/diagrams/1/steps/5/keep")).statusCode).toBe(404);
   });
 });
+
+describe("what the visual checks are told", () => {
+  it("tints of the brand colors and photos are fine, and writing rules aren't judged on diagrams", async () => {
+    const t = await setup(
+      {
+        write_infographic: [(req) => [call("write_infographic", { title: "T", points: ["A", "B", "C"].map((l) => ({ label: l, text: "Evals ran in a loop.", claims: [{ text: "Evals ran in a loop", kind: "fact", passageIds: passageIdsIn(req) }] })) })]],
+        plan_diagrams: [[call("plan_diagrams", { diagrams: [{ title: "Loop", focus: "f" }] })]],
+        write_diagram: [(req) => [call("write_diagram", { title: "Loop", nodes: [{ id: "e", label: "Evals", kind: "process", passageIds: passageIdsIn(req) }, { id: "r", label: "Errors", kind: "output", passageIds: passageIdsIn(req) }], edges: [{ from: "e", to: "r" }], steps: [{ nodeIds: ["e"], edgeIds: [], caption: "Evals ran in a loop.", passageIds: passageIdsIn(req) }, { nodeIds: ["r"], edgeIds: [0], caption: "Errors fell.", passageIds: passageIdsIn(req) }] })]],
+      },
+      { formats: { carousel: true, infographic: true, diagram: true } },
+    );
+    delete t.deps.derive;
+    delete t.deps.produce;
+    const png = async (input: any) => {
+      mkdirSync(input.outDir, { recursive: true });
+      const path = join(input.outDir, `${input.preset}-x.png`);
+      writeFileSync(path, PNG);
+      return path;
+    };
+    t.deps.renderInfographic = async (input) => ({ path: await png(input), fit: { overflow: [], shrunk: [], figureTooSmall: false, contentShare: 0.8 } });
+    t.deps.renderDiagramStills = async (input) => [await png(input)];
+    t.deps.renderDiagramVideo = async (input) => ({ mp4: await png(input), gif: null, gifNote: null, frames: 1 });
+    await t.approve();
+    for (const tool of ["review_slides", "review_infographic", "review_diagrams"]) {
+      const sys = reqsFor(t.provider, tool)[0]?.system ?? "";
+      expect(sys, tool).toContain("Tints of the brand colors");
+      expect(sys, tool).toContain("photos");
+    }
+    expect(reqsFor(t.provider, "review_diagrams")[0].system).toContain("Yujian's writing rules apply to the carousel's text, not to diagrams");
+  });
+});

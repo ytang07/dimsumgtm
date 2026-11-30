@@ -47,6 +47,19 @@ describe("renderInfographic", () => {
     }
   }, 300_000);
 
+  it("keeps room for the points when there's a stat and a take (a real run's page)", async () => {
+    const real: Infographic = {
+      title: "Tool access isn’t an agent strategy.", subtitle: null, credits: "Sources: ReAct: Synergizing Reasoning and Acting in Language Models — Shunyu Yao, Jeffrey Zhao, Dian Yu et al.", issues: [],
+      points: [pt("Close the loop", "ReAct adjusts plans through reasoning, actions, and feedback."), pt("Reason selectively", "Sparse thoughts decompose goals, track progress, choose subgoals."), pt("Expect breakdowns", "ReAct’s pitfalls: loops, reasoning errors, and uninformative searches.")],
+      stat: { value: "71%", label: "ReAct’s best-trial average success on ALFWorld", claims: [] },
+      take: "My priority: reassessment over more tool calls. Where should your agent pause to rethink its plan?",
+    };
+    for (const preset of ["carousel-4x5", "carousel-3x4"] as const) {
+      const r = await renderInfographic({ info: real, kit: { ...DEFAULT_KIT, handles: ["@yujian"] }, preset, outDir: join(outDir, "real"), resolveAsset: noAssets });
+      expect(r.fit.overflow, preset).toEqual([]);
+    }
+  }, 300_000);
+
   it("reports that short points leave room for a take", async () => {
     const r = await renderInfographic({ info: short, kit: DEFAULT_KIT, preset: "carousel-4x5", outDir, scale: 0.4, resolveAsset: noAssets });
     expect(r.fit.contentShare).toBeLessThan(0.6);

@@ -45,6 +45,11 @@ export async function layoutDiagram(d: Diagram, size: { width: number; height: n
   const s = Math.min(size.width, size.height) / 1080;
   const groupOf = new Map(d.nodes.map((n) => [n.id, n.group && d.groups.some((g) => g.id === n.group) ? n.group : null]));
   const leaf = (id: string, label: string): ElkNode => ({ id, ...boxSize(label, s) });
+  const firstStep = (id: string) => {
+    const i = d.steps.findIndex((st) => st.nodeIds.includes(id));
+    return i < 0 ? d.steps.length : i;
+  };
+  const ordered = [...d.nodes].sort((a, b) => firstStep(a.id) - firstStep(b.id));
   const edgesIn = (container: string | null): ElkExtendedEdge[] =>
     d.edges.flatMap((e, i) => {
       const a = groupOf.get(e.from);
@@ -59,17 +64,22 @@ export async function layoutDiagram(d: Diagram, size: { width: number; height: n
   };
   const graph: ElkNode = {
     id: "root",
-    layoutOptions: { "elk.algorithm": "layered", "elk.direction": "DOWN", "elk.edgeRouting": "ORTHOGONAL", "elk.hierarchyHandling": "INCLUDE_CHILDREN", ...spacing },
+    // Model order is the order the steps introduce boxes: the flow reads top to bottom, and a loop's way back is the edge that returns to an earlier box.
+    layoutOptions: {
+      "elk.algorithm": "layered", "elk.direction": "DOWN", "elk.edgeRouting": "ORTHOGONAL", "elk.hierarchyHandling": "INCLUDE_CHILDREN",
+      "elk.layered.considerModelOrder.strategy": "NODES_AND_EDGES", "elk.layered.cycleBreaking.strategy": "MODEL_ORDER",
+      ...spacing,
+    },
     children: [
       ...d.groups
         .filter((g) => d.nodes.some((n) => groupOf.get(n.id) === g.id))
         .map((g): ElkNode => ({
           id: `group:${g.id}`,
           layoutOptions: { "elk.padding": `[top=${GROUP_TOP * s},left=${24 * s},bottom=${24 * s},right=${24 * s}]`, ...spacing },
-          children: d.nodes.filter((n) => groupOf.get(n.id) === g.id).map((n) => leaf(n.id, n.label)),
+          children: ordered.filter((n) => groupOf.get(n.id) === g.id).map((n) => leaf(n.id, n.label)),
           edges: edgesIn(g.id),
         })),
-      ...d.nodes.filter((n) => !groupOf.get(n.id)).map((n) => leaf(n.id, n.label)),
+      ...ordered.filter((n) => !groupOf.get(n.id)).map((n) => leaf(n.id, n.label)),
     ],
     edges: edgesIn(null),
   };
