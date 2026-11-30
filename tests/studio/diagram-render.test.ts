@@ -1,3 +1,4 @@
+import { postFields } from "../helpers/diagram";
 import { mkdirSync, openSync, readSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -16,7 +17,7 @@ const noAssets = (id: number): string => {
 };
 const claim = (text: string) => ({ text, kind: "fact" as const, passageIds: [1], status: "traced" as const, reason: null, keptAt: null });
 const loop: Diagram = {
-  n: 1, title: "The ReAct loop", sourceImageId: null, groups: [{ id: "agent", label: "The model" }], issues: [],
+  n: 1, title: "The ReAct loop", sourceImageId: null, ...postFields, groups: [{ id: "agent", label: "The model" }], issues: [],
   nodes: [
     { id: "q", label: "Question", kind: "input", group: null, passageIds: [] },
     { id: "t", label: "Thought", kind: "model", group: "agent", passageIds: [] },

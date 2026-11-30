@@ -153,7 +153,7 @@ export async function makeDiagramVideo(deps: StudioDeps, project: Project, still
         { preset: m.preset, kind: "mp4", format: "diagram", path: move(m.mp4) },
         ...(m.gif ? [{ preset: m.preset, kind: "gif", format: "diagram", path: move(m.gif), note: m.gifNote }] : []),
       ]),
-      ...stills.map((p, i) => ({ preset: presets[0], kind: "diagram-still", format: "diagram", slideN: diagrams[i]?.n ?? i + 1, path: move(p) })),
+      ...stills.map((p, i) => ({ preset: presets[0], kind: "diagram-still", format: "diagram", diagramN: diagrams[i]?.n ?? i + 1, path: move(p) })),
     ];
     replaceOutputs(db, project.id, ["mp4", "gif", "diagram-still"], rows);
     setProgress(db, project.id, null);
@@ -166,13 +166,13 @@ export async function makeDiagramVideo(deps: StudioDeps, project: Project, still
 const pagesRenderer = async (deps: StudioDeps) => deps.renderInfographic ?? (await import("./render")).renderInfographic;
 
 // Swaps a format's output rows and files for freshly staged ones; files nothing points at any more go.
-export function replaceOutputs(db: Db, projectId: number, kinds: string[], rows: { preset: string; kind: string; format: string; slideN?: number | null; path: string; note?: string | null }[]): void {
+export function replaceOutputs(db: Db, projectId: number, kinds: string[], rows: { preset: string; kind: string; format: string; slideN?: number | null; diagramN?: number | null; path: string; note?: string | null }[]): void {
   const old = getOutputFiles(db, projectId).filter((o) => kinds.includes(o.kind));
   const keep = new Set(rows.map((r) => r.path));
   db.transaction(() => {
     db.prepare(`delete from studio_outputs where project_id = ? and kind in (${kinds.map(() => "?").join(", ")})`).run(projectId, ...kinds);
-    const add = db.prepare("insert into studio_outputs (project_id, preset, kind, format, slide_n, path, note, created_at) values (?, ?, ?, ?, ?, ?, ?, ?)");
-    for (const r of rows) add.run(projectId, r.preset, r.kind, r.format, r.slideN ?? null, r.path, r.note ?? null, now());
+    const add = db.prepare("insert into studio_outputs (project_id, preset, kind, format, slide_n, diagram_n, path, note, created_at) values (?, ?, ?, ?, ?, ?, ?, ?, ?)");
+    for (const r of rows) add.run(projectId, r.preset, r.kind, r.format, r.slideN ?? null, r.diagramN ?? null, r.path, r.note ?? null, now());
   })();
   for (const o of old) if (!keep.has(o.path)) rmSync(o.path, { force: true });
 }

@@ -25,4 +25,5 @@ export interface DNode { id: string; label: string; kind: NodeKind; group: strin
 export interface DEdge { from: string; to: string; label: string | null }
 export interface DGroup { id: string; label: string }
 export interface DStep { nodeIds: string[]; edgeIds: number[]; caption: string; claim: Claim }
-export interface Diagram { n: number; title: string; sourceImageId: number | null; nodes: DNode[]; edges: DEdge[]; groups: DGroup[]; steps: DStep[]; issues: string[] }
+// hook: why it matters (the post's cover); answer: what it shows (the closing slide), traced as answerClaim; placeAfter: the main carousel slide its build-up follows (the strongest diagram only).
+export interface Diagram { n: number; title: string; sourceImageId: number | null; nodes: DNode[]; edges: DEdge[]; groups: DGroup[]; steps: DStep[]; hook: string; answer: string; answerClaim: Claim; placeAfter: number | null; issues: string[] }

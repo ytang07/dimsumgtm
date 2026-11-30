@@ -22,7 +22,7 @@ import { checkSlides, headingOf } from "./trace";
 const BUSY = "This project is already working on a step.";
 
 // Stages run in the background; their failures are stored on the project.
-const MIME: Record<Output["kind"], string> = { png: "image/png", preview: "image/png", pdf: "application/pdf", mp4: "video/mp4", gif: "image/gif", infographic: "image/png", "diagram-still": "image/png" };
+const MIME: Record<Output["kind"], string> = { png: "image/png", preview: "image/png", pdf: "application/pdf", mp4: "video/mp4", gif: "image/gif", infographic: "image/png", "diagram-still": "image/png", "diagram-slide": "image/png" };
 
 const start = (deps: StudioDeps, id: number, stage: Stage, opts?: StageOpts) => void runStage(deps, id, stage, opts).catch(() => {});
 

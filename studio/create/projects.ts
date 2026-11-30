@@ -122,7 +122,7 @@ export function addCheckin(db: Db, projectId: number, checkin: number, comment: 
 }
 
 export type OutputFormat = Format | "slides";
-export interface Output { id: number; preset: PresetId; kind: "png" | "pdf" | "preview" | "mp4" | "gif" | "infographic" | "diagram-still"; format: OutputFormat | null; slideN: number | null; note: string | null; createdAt: number }
+export interface Output { id: number; preset: PresetId; kind: "png" | "pdf" | "preview" | "mp4" | "gif" | "infographic" | "diagram-still" | "diagram-slide"; format: OutputFormat | null; slideN: number | null; diagramN: number | null; note: string | null; createdAt: number }
 export function getOutputs(db: Db, projectId: number): Output[] {
   return getOutputFiles(db, projectId).map(({ path: _path, ...o }) => o);
 }
@@ -158,11 +158,18 @@ export function saveInfographic(db: Db, projectId: number, info: Infographic | n
   db.prepare("update studio_projects set infographic = ?, updated_at = ? where id = ? and user_id = 'local'").run(info ? json(info) : null, now(), projectId);
 }
 
+// Diagrams planned before posts existed have no hook, answer or placement: their title, last caption and claim stand in.
+function withDefaults(d: Diagram): Diagram {
+  const last = d.steps.at(-1);
+  const blank: Diagram["answerClaim"] = { text: d.title, kind: "fact", passageIds: [], status: "traced", reason: null, keptAt: null };
+  return { ...d, hook: d.hook ?? d.title, answer: d.answer ?? last?.caption ?? d.title, answerClaim: d.answerClaim ?? last?.claim ?? blank, placeAfter: d.placeAfter ?? null };
+}
+
 export function getDiagrams(db: Db, projectId: number): Diagram[] {
   return db
     .prepare("select d.* from studio_diagrams d join studio_projects p on p.id = d.project_id where p.user_id = 'local' and d.project_id = ? order by d.n")
     .all(projectId)
-    .map((r: any) => ({ ...parseJson<Omit<Diagram, "n" | "issues">>(r.spec, {} as any), n: r.n, issues: parseJson<string[]>(r.issues, []) }));
+    .map((r: any) => withDefaults({ ...parseJson<Omit<Diagram, "n" | "issues">>(r.spec, {} as any), n: r.n, issues: parseJson<string[]>(r.issues, []) }));
 }
 
 // Replaces the project's diagrams, numbered in order.
@@ -185,7 +192,7 @@ export function getOutputFiles(db: Db, projectId: number): OutputFile[] {
   return db
     .prepare("select o.* from studio_outputs o join studio_projects p on p.id = o.project_id where p.user_id = 'local' and o.project_id = ? order by o.preset, o.kind, o.slide_n")
     .all(projectId)
-    .map((r: any) => ({ id: r.id, preset: r.preset, kind: r.kind, format: r.format ?? null, slideN: r.slide_n, note: r.note ?? null, createdAt: r.created_at, path: r.path }));
+    .map((r: any) => ({ id: r.id, preset: r.preset, kind: r.kind, format: r.format ?? null, slideN: r.slide_n, diagramN: r.diagram_n ?? null, note: r.note ?? null, createdAt: r.created_at, path: r.path }));
 }
 
 // On boot nothing is running, so any project or source still marked as working was cut off.

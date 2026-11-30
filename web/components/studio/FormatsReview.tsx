@@ -83,7 +83,7 @@ function InfographicSection({ project, info, load, act, locked }: Props & { info
 }
 
 function DiagramCard({ project, d, load, act, locked }: Props & { d: Diagram; act: (fn: () => Promise<void>) => Promise<void>; locked: boolean }) {
-  const still = project.outputs.find((o) => o.kind === "diagram-still" && o.slideN === d.n);
+  const still = project.outputs.find((o) => o.kind === "diagram-still" && o.diagramN === d.n);
   const atReview = project.state === "review";
   return (
     <li className="stack panel">

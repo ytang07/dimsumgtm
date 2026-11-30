@@ -1,3 +1,4 @@
+import { postFields } from "../helpers/diagram";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -93,7 +94,7 @@ export async function setup(queues: Record<string, Reply[]>, opts: { fit?: FitFn
     derive: async (_d, project, note) => {
       formats.derives.push({ n: getSlides(db, project.id).length, note });
       if (formats.fail.derive) throw new Error(formats.fail.derive);
-      saveDiagrams(db, project.id, [{ n: 1, title: "Loop", sourceImageId: null, nodes: [], edges: [], groups: [], steps: [], issues: [] }]);
+      saveDiagrams(db, project.id, [{ ...postFields, n: 1, title: "Loop", sourceImageId: null, nodes: [], edges: [], groups: [], steps: [], issues: [] }]);
     },
     produce: async () => {
       formats.produces++;

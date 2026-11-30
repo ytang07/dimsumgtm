@@ -133,7 +133,7 @@ describe("a phase 2 project", () => {
   it("opens at check-in 3 with its diagram format on, no specs, and its earlier slide animation", async () => {
     const path = join(mkdtempSync(join(tmpdir(), "ah-p2-")), "data.db");
     const old = new Database(path);
-    const prev = MIGRATIONS.length - 1;
+    const prev = MIGRATIONS.findIndex((m) => m.includes("pause_after_carousel")); // the database just before the formats migration
     for (let i = 0; i < prev; i++) old.exec(MIGRATIONS[i]);
     old.pragma(`user_version = ${prev}`);
     old.prepare("insert into studio_projects (title, model_id, presets, state, animate, created_at, updated_at) values ('old', 1, '[\"carousel-4x5\"]', 'review', 1, 1, 1)").run();
@@ -305,7 +305,7 @@ describe("making the diagram video", () => {
     };
     return { ...t, videos, fail };
   }
-  const files = (p: any) => p.outputs.filter((o: any) => ["mp4", "gif", "diagram-still"].includes(o.kind)).map((o: any) => [o.preset, o.kind, o.format, o.slideN]);
+  const files = (p: any) => p.outputs.filter((o: any) => ["mp4", "gif", "diagram-still"].includes(o.kind)).map((o: any) => [o.preset, o.kind, o.format, o.kind === "diagram-still" ? o.diagramN : o.slideN]);
 
   it("renders the video at each diagram size, a GIF at the first feed size, and a still per diagram", async () => {
     const t = await made({});

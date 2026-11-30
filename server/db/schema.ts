@@ -258,4 +258,13 @@ export const MIGRATIONS: string[] = [
   update studio_brand set settings = json_set(settings, '$.defaultPresets', json('["carousel-4x5","carousel-3x4","shorts-9x16"]'))
     where json_extract(settings, '$.defaultPresets') = '["carousel-4x5"]';
   `,
+  `
+  create table studio_outputs_new (id integer primary key, project_id integer not null references studio_projects(id) on delete cascade, preset text not null,
+    kind text not null check (kind in ('png','pdf','preview','mp4','gif','infographic','diagram-still','diagram-slide')), format text, slide_n integer, diagram_n integer,
+    path text not null, note text, created_at integer not null);
+  insert into studio_outputs_new (id, project_id, preset, kind, format, slide_n, diagram_n, path, note, created_at)
+    select id, project_id, preset, kind, format, case when kind = 'diagram-still' then null else slide_n end, case when kind = 'diagram-still' then slide_n else null end, path, note, created_at from studio_outputs;
+  drop table studio_outputs;
+  alter table studio_outputs_new rename to studio_outputs;
+  `,
 ];

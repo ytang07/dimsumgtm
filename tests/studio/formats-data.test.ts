@@ -1,3 +1,4 @@
+import { postFields } from "../helpers/diagram";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -24,7 +25,7 @@ describe("formats migration on a phase 2 database", () => {
     const path = join(mkdtempSync(join(tmpdir(), "ah-fmt-")), "data.db");
     const old = new Database(path);
     old.pragma("foreign_keys = ON");
-    const prev = MIGRATIONS.length - 1;
+    const prev = MIGRATIONS.findIndex((m) => m.includes("pause_after_carousel")); // the database just before the formats migration
     for (let i = 0; i < prev; i++) old.exec(MIGRATIONS[i]);
     old.pragma(`user_version = ${prev}`);
     old.prepare("insert into studio_projects (title, model_id, presets, state, animate, created_at, updated_at) values ('p', 1, '[\"carousel-4x5\"]', 'review', 1, 1, 1)").run();
@@ -48,7 +49,7 @@ describe("formats migration on a phase 2 database", () => {
   it("leaves a default preset choice other than the old default alone", () => {
     const path = join(mkdtempSync(join(tmpdir(), "ah-fmt-")), "data.db");
     const old = new Database(path);
-    const prev = MIGRATIONS.length - 1;
+    const prev = MIGRATIONS.findIndex((m) => m.includes("pause_after_carousel")); // the database just before the formats migration
     for (let i = 0; i < prev; i++) old.exec(MIGRATIONS[i]);
     old.pragma(`user_version = ${prev}`);
     old.prepare(`insert into studio_brand (user_id, kit, settings) values ('local', '{}', '{"defaultPresets":["square"]}')`).run();
@@ -86,7 +87,7 @@ describe("presets and formats", () => {
     const info: Infographic = { title: "T", subtitle: null, points: [], stat: null, take: null, credits: null, issues: [] };
     saveInfographic(db, p.id, info);
     expect(getInfographic(db, p.id)).toEqual(info);
-    const d: Diagram = { n: 1, title: "Loop", sourceImageId: null, nodes: [], edges: [], groups: [], steps: [], issues: ["x"] };
+    const d: Diagram = { ...postFields, n: 1, title: "Loop", sourceImageId: null, nodes: [], edges: [], groups: [], steps: [], issues: ["x"] };
     saveDiagrams(db, p.id, [d, { ...d, n: 2, title: "Two" }]);
     expect(getDiagrams(db, p.id).map((x) => [x.n, x.title, x.issues])).toEqual([[1, "Loop", ["x"]], [2, "Two", ["x"]]]);
     saveDiagrams(db, p.id, [d]);

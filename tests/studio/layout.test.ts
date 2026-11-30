@@ -1,10 +1,11 @@
+import { postFields } from "../helpers/diagram";
 import { describe, expect, it } from "vitest";
 import { diagramArea, layoutDiagram } from "../../studio/create/layout";
 import type { Diagram, DNode } from "../../studio/types";
 
 const node = (id: string, label = id, group: string | null = null): DNode => ({ id, label, kind: "process", group, passageIds: [] });
 const diagram = (nodes: DNode[], edges: [string, string][], groups: { id: string; label: string }[] = []): Diagram => ({
-  n: 1, title: "D", sourceImageId: null, nodes, edges: edges.map(([from, to]) => ({ from, to, label: null })), groups, steps: [], issues: [],
+  ...postFields, n: 1, title: "D", sourceImageId: null, nodes, edges: edges.map(([from, to]) => ({ from, to, label: null })), groups, steps: [], issues: [],
 });
 const inside = (r: { x: number; y: number; w: number; h: number }, a: { x: number; y: number; w: number; h: number }) =>
   r.x >= a.x - 0.5 && r.y >= a.y - 0.5 && r.x + r.w <= a.x + a.w + 0.5 && r.y + r.h <= a.y + a.h + 0.5;

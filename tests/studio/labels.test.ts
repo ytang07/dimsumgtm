@@ -1,3 +1,4 @@
+import { postFields } from "../helpers/diagram";
 import { describe, expect, it } from "vitest";
 import { checkLabels, labelFound } from "../../studio/create/labels";
 import type { Diagram, Passage } from "../../studio/types";
@@ -17,7 +18,7 @@ describe("labelFound", () => {
 describe("checkLabels", () => {
   const passages = new Map<number, Passage>([[7, { id: 7, sourceId: 1, n: 1, section: null, text: "The environment returns an observation after every action." }]]);
   const d: Diagram = {
-    n: 1, title: "ReAct", sourceImageId: 3, groups: [], edges: [], steps: [], issues: [],
+    ...postFields, n: 1, title: "ReAct", sourceImageId: 3, groups: [], edges: [], steps: [], issues: [],
     nodes: [node("t", "Thought"), node("a", "Action"), node("o", "Observation", [7]), node("e", "Environment"), node("p", "Planner module")],
   };
   it("names every label found in neither the figure nor the text", () => {

@@ -8,7 +8,7 @@ import type { ScriptCtx } from "./script";
 import { callTool, rulesText, zodProblem, type Parsed } from "./tool";
 import { traceClaims } from "./trace";
 
-export const MAX_DIAGRAMS = 3;
+export const MAX_DIAGRAMS = 5;
 export const MAX_NODES = 12;
 export const STEPS = { min: 2, max: 8 };
 const LIMITS = { label: 6, edgeLabel: 3, caption: 18 };
@@ -175,6 +175,10 @@ async function writeOne(provider: ModelProvider, ctx: ScriptCtx, plan: { title: 
       const claim: Claim = { text: s.caption, kind: "fact", passageIds: s.passageIds, status: "traced", reason: null, keptAt: null };
       return { nodeIds: s.nodeIds, edgeIds: s.edgeIds, caption: s.caption, claim: traceClaims([claim], s.caption, ctx.passages, null)[0] };
     }),
+    hook: d.title,
+    answer: d.steps.at(-1)!.caption,
+    answerClaim: { text: d.steps.at(-1)!.caption, kind: "fact", passageIds: d.steps.at(-1)!.passageIds, status: "traced", reason: null, keptAt: null },
+    placeAfter: null,
     issues: [],
   };
   const issues = checkLabels(diagram, { figureText: figureText(img), passages: ctx.passages });
