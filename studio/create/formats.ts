@@ -37,14 +37,45 @@ export const deriveFormats: DeriveFn = async (deps, project, note) => {
     setProgress(db, project.id, "Planning the diagrams");
     const vision = getModel(db, project.modelId)?.caps.vision !== false;
     saveDiagrams(db, project.id, await deriveDiagrams(provider, ctx, slides, getImages(db, project.sourceIds), note, vision));
+    // Checked now, not later: the strongest diagram goes into the carousel next.
+    lastStills.set(project.id, await checkDiagrams(deps, project, "full"));
   } else saveDiagrams(db, project.id, []);
 };
+
+/**
+ * After the carousel check-in: Yujian's comment revises what isn't in the carousel yet — the infographic and diagrams 2 onwards.
+ * (Diagram 1 is already built into the carousel; it can be redone at check-in 3.)
+ */
+export async function reviseFromNote(deps: StudioDeps, project: Project, note: string): Promise<void> {
+  const { db } = deps;
+  const provider = trackedProvider(deps, project.id);
+  const ctx = scriptCtx(db, project);
+  const slides = getSlides(db, project.id);
+  const info = getInfographic(db, project.id);
+  if (info && project.formats.infographic) {
+    setProgress(db, project.id, "Revising the infographic");
+    saveInfographic(db, project.id, await reviseInfographic(provider, ctx, slides, info, note));
+  }
+  const diagrams = getDiagrams(db, project.id);
+  const later = diagrams.filter((d) => d.n >= 2);
+  if (!later.length || !project.formats.diagram) return;
+  setProgress(db, project.id, "Revising the diagrams");
+  const vision = getModel(db, project.modelId)?.caps.vision !== false;
+  const images = getImages(db, project.sourceIds);
+  const revised = await Promise.all(diagrams.map((d) => (d.n >= 2 ? reviseDiagram(provider, ctx, d, images, [note], vision) : d)));
+  saveDiagrams(db, project.id, revised);
+  lastStills.set(project.id, await checkDiagrams(deps, project, "fit"));
+}
+
+// The finished stills from the last check, kept for check-in 3 until the video is made.
+const lastStills = new Map<number, string[]>();
 
 // Renders, reviews and stores the infographic and diagram video.
 export const produceFormats: ProduceFn = async (deps, project) => {
   if (project.formats.infographic && getInfographic(deps.db, project.id)) await makeInfographic(deps, project, "full");
   if (project.formats.diagram && getDiagrams(deps.db, project.id).length) {
-    const stills = await checkDiagrams(deps, project, "full");
+    const stills = lastStills.get(project.id) ?? (await checkDiagrams(deps, project, "fit"));
+    lastStills.delete(project.id);
     await makeDiagramVideo(deps, project, stills);
   }
 };

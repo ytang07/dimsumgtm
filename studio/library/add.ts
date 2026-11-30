@@ -3,7 +3,7 @@ import { parseJson, type Db } from "../../server/db/client";
 import type { Config } from "../../server/config";
 import type { ProviderFor } from "../../server/providers/registry";
 import type { DeriveFn, ProduceFn } from "../create/formats";
-import type { DiagramStillsFn, DiagramVideoFn, InfographicFn, RenderFn } from "../create/render";
+import type { DiagramDeckFn, DiagramStillsFn, DiagramVideoFn, InfographicFn, RenderFn } from "../create/render";
 import { studioPaths } from "../paths";
 import type { ReadResult, Source, SourceKind } from "../types";
 import { parseArxivId, readArxiv } from "./arxiv";
@@ -23,6 +23,7 @@ export interface StudioDeps {
   renderInfographic?: InfographicFn;
   renderDiagramVideo?: DiagramVideoFn;
   renderDiagramStills?: DiagramStillsFn;
+  renderDiagramDeck?: DiagramDeckFn;
   derive?: DeriveFn;
   produce?: ProduceFn;
 }

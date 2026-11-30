@@ -12,8 +12,9 @@ import type { Angle, PresetId, Project, ProjectState, Slide, Source } from "../t
 import { proposeAngles } from "./angles";
 import { buildSourceContext } from "./context";
 import { PRESETS, presetsFor } from "./presets";
-import { deriveFormats, hasSpecs, produceFormats } from "./formats";
-import { addUsage, getOutputFiles, getProject, getSlides, saveSlides, setProgress, setStale, setState } from "./projects";
+import { makeDecks, rebuildMainPdfs } from "./decks";
+import { deriveFormats, hasSpecs, produceFormats, reviseFromNote } from "./formats";
+import { addUsage, getDiagrams, getOutputFiles, getProject, getSlides, saveSlides, setProgress, setStale, setState } from "./projects";
 import type { FitReport, RenderedSlide, RenderInput } from "./render";
 import { CHECK_SOURCE, deterministicIssues, reportOnly, reviewSlides, type Problem } from "./review";
 import { reviseSlides, RevisionRefusedError, writeScript, type ScriptCtx } from "./script";
@@ -195,7 +196,6 @@ function renderedFromOutputs(db: Db, project: Project): Rendered {
 // Moves the staged renders into out/, replaces the project's PNG and PDF outputs with `rendered`, builds each PDF from its PNGs, and removes files nothing points at.
 async function writeOutputs(deps: StudioDeps, projectId: number, slideCount: number, rendered: Rendered, staging: string): Promise<void> {
   const { db } = deps;
-  const { assemblePdf } = await import("./render");
   const dir = outDir(deps, projectId);
   mkdirSync(dir, { recursive: true });
   for (const done of rendered.values()) {
@@ -206,23 +206,20 @@ async function writeOutputs(deps: StudioDeps, projectId: number, slideCount: num
       done.set(r.n, { ...r, path: to });
     }
   }
-  const rows: { preset: PresetId; kind: "png" | "pdf"; n: number | null; path: string }[] = [];
+  const rows: { preset: PresetId; kind: "png"; n: number | null; path: string }[] = [];
   for (const [preset, done] of rendered) {
     const pngs = [...done.values()].filter((r) => r.n <= slideCount).sort((a, b) => a.n - b.n);
     rows.push(...pngs.map((r) => ({ preset, kind: "png" as const, n: r.n, path: r.path })));
-    if (PRESETS[preset].pdf) {
-      const path = join(dir, `${preset}.pdf`);
-      await assemblePdf(pngs.map((r) => r.path), path);
-      rows.push({ preset, kind: "pdf", n: null, path });
-    }
   }
   db.transaction(() => {
-    db.prepare("delete from studio_outputs where project_id = ? and kind in ('png', 'pdf')").run(projectId);
+    db.prepare("delete from studio_outputs where project_id = ? and kind = 'png' and format = 'carousel'").run(projectId);
     const add = db.prepare("insert into studio_outputs (project_id, preset, kind, format, slide_n, path, created_at) values (?, ?, ?, 'carousel', ?, ?, ?)");
     rows.forEach((r) => add.run(projectId, r.preset, r.kind, r.n, r.path, now()));
   })();
-  // Other formats' files (infographic, video, and earlier slide animations) aren't this function's to remove.
-  const keep = new Set([...rows.map((r) => r.path), ...getOutputFiles(db, projectId).filter((o) => o.format !== "carousel" && o.kind !== "preview").map((o) => o.path)]);
+  // The PDFs include the strongest diagram's build-up, so they're built from the merged sequence.
+  await rebuildMainPdfs(deps, getProject(db, projectId)!);
+  // Other formats' files (diagram posts, infographic, video, and earlier slide animations) aren't this function's to remove.
+  const keep = new Set(getOutputFiles(db, projectId).filter((o) => o.kind !== "preview").map((o) => o.path));
   for (const f of readdirSync(dir)) if (!keep.has(join(dir, f))) rmSync(join(dir, f), { force: true });
 }
 
@@ -249,11 +246,26 @@ async function reviewAll(deps: StudioDeps, provider: ModelProvider, vision: bool
 const wantsMore = (p: Project) => p.formats.infographic || p.formats.diagram;
 
 // Plans the infographic and diagrams from the approved script, then makes them, then opens check-in 3.
-async function deriveThenProduce(deps: StudioDeps, projectId: number, note: string | null) {
+// Plans (and checks) the infographic and diagrams from the approved script.
+async function plan(deps: StudioDeps, projectId: number, note: string | null) {
   const { db } = deps;
   setState(db, projectId, "deriving", { progress: PROGRESS.derive });
   await (deps.derive ?? deriveFormats)(deps, getProject(db, projectId)!, note);
   setStale(db, projectId, false);
+}
+
+// The strongest diagram's post, whose build-up goes inside the main carousel (and into its PDFs).
+async function mainBuildUp(deps: StudioDeps, projectId: number) {
+  const { db } = deps;
+  const project = getProject(db, projectId)!;
+  if (!project.formats.carousel || !getDiagrams(db, projectId).some((d) => d.n === 1)) return;
+  setState(db, projectId, "rendering", { progress: "Building the diagram into the carousel" });
+  await makeDecks(deps, project, [1]);
+}
+
+async function deriveThenProduce(deps: StudioDeps, projectId: number, note: string | null) {
+  await plan(deps, projectId, note);
+  await mainBuildUp(deps, projectId);
   await produce(deps, projectId);
 }
 
@@ -267,24 +279,36 @@ async function produce(deps: StudioDeps, projectId: number) {
 async function render(deps: StudioDeps, project: Project, opts: StageOpts) {
   const { db } = deps;
   const id = project.id;
-  const revised = project.formats.carousel ? await renderCarousel(deps, project) : false;
-  if (!wantsMore(project)) return setState(db, id, "review");
   if (opts.rerender) {
     // Re-renders re-make what was planned; they don't plan again (that's Update, which costs model calls).
-    if (!hasSpecs(db, id)) return setState(db, id, "review");
+    const revised = project.formats.carousel ? await renderCarousel(deps, project) : false;
+    if (!wantsMore(project) || !hasSpecs(db, id)) return setState(db, id, "review");
     if (revised) setStale(db, id, true);
+    await mainBuildUp(deps, id);
     return produce(deps, id);
   }
+  // The diagrams are planned first: the carousel carries the strongest one's build-up.
+  if (wantsMore(project)) {
+    await plan(deps, id, project.diagramNote);
+    setState(db, id, "rendering", { progress: PROGRESS.render });
+  }
+  if (project.formats.carousel) await renderCarousel(deps, project);
+  if (!wantsMore(project)) return setState(db, id, "review");
+  await mainBuildUp(deps, id);
   if (project.pauseAfterCarousel && project.formats.carousel) return setState(db, id, "carousel");
-  await deriveThenProduce(deps, id, project.diagramNote);
+  await produce(deps, id);
 }
 
 async function derive(deps: StudioDeps, project: Project, opts: StageOpts) {
   await deriveThenProduce(deps, project.id, opts.note ?? project.diagramNote);
 }
 
-// Makes the infographic and video again from their existing plans (a retry after the making failed).
-async function produceStage(deps: StudioDeps, project: Project) {
+// Makes the infographic, diagram posts and videos from their existing plans: after the carousel check-in (with its comment), or as a retry.
+async function produceStage(deps: StudioDeps, project: Project, opts: StageOpts) {
+  if (opts.note) {
+    setState(deps.db, project.id, "producing", { progress: "Applying your comment" });
+    await reviseFromNote(deps, project, opts.note);
+  }
   await produce(deps, project.id);
 }
 

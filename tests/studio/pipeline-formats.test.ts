@@ -1,5 +1,6 @@
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { unzipSync } from "fflate";
+import { PDFDocument } from "pdf-lib";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import Database from "better-sqlite3";
@@ -34,13 +35,16 @@ describe("the formats pipeline", () => {
     );
     await t.approve();
     expect(await t.get()).toMatchObject({ state: "carousel" });
-    expect(t.formats.derives).toEqual([]);
+    // Planned before the carousel, so its build-up is in it; Continue makes the rest without planning again.
+    expect(t.formats.derives).toEqual([{ n: 4, note: null }]);
+    expect(t.formats.produces).toBe(0);
     expect((await t.post("/derive")).statusCode).toBe(409);
     const res = await t.post("/continue", { comment: "Focus the diagram on the loop." });
     expect(res.statusCode).toBe(200);
     await whenIdle(t.id);
     expect(await t.get()).toMatchObject({ state: "review", diagramNote: "Focus the diagram on the loop." });
-    expect(t.formats.derives).toEqual([{ n: 4, note: "Focus the diagram on the loop." }]);
+    expect(t.formats.derives).toHaveLength(1);
+    expect(t.formats.produces).toBe(1);
     expect(t.db.prepare("select checkin, comment from studio_checkins where project_id = ? and checkin = 4").all(t.id)).toEqual([{ checkin: 4, comment: "Focus the diagram on the loop." }]);
   });
 
@@ -52,6 +56,7 @@ describe("the formats pipeline", () => {
     await whenIdle(t.id);
     expect(await t.get()).toMatchObject({ state: "review" });
     expect(t.formats.derives).toEqual([{ n: 4, note: null }]);
+    expect(t.formats.produces).toBe(1);
   });
 
   it("skips the carousel render when the carousel isn't wanted, but still plans from the approved script", async () => {
@@ -494,5 +499,62 @@ describe("final review fixes", () => {
     t.db.prepare("update studio_projects set progress = 'Making the video (40%)' where id = ?").run(t.id);
     recoverStudio(t.db);
     expect(await t.get()).toMatchObject({ state: "review", progress: "Video failed: Agent Hub stopped while making the video." });
+  });
+});
+
+describe("the main carousel's build-up", () => {
+  const pdfPages = async (t: any, preset = "carousel-4x5") => {
+    const pdf = (await t.get()).outputs.find((o: any) => o.kind === "pdf" && o.format === "carousel" && o.preset === preset);
+    const res = await t.app.inject({ url: `/api/studio/projects/${t.id}/outputs/${pdf.id}` });
+    return (await PDFDocument.load(res.rawPayload)).getPageCount();
+  };
+  const states = (t: any) => {
+    const seen: string[] = [];
+    const inner = t.deps.produce;
+    t.deps.produce = async (...a: any[]) => {
+      seen.push(getProject(t.db, t.id)!.state);
+      return inner(...a);
+    };
+    return seen;
+  };
+
+  it("plans diagrams before the carousel renders, and builds the strongest one up inside it", async () => {
+    const t = await setup({});
+    const seen = states(t);
+    await t.approve();
+    expect(await t.get()).toMatchObject({ state: "review" });
+    expect(seen).toEqual(["producing"]);
+    expect(t.formats.derives).toHaveLength(1);
+    expect(t.formats.decks).toEqual([{ n: 1, preset: "carousel-4x5" }]);
+    // 4 script slides + 2 build-up slides.
+    expect(await pdfPages(t)).toBe(6);
+    const strip = (await t.app.inject({ url: `/api/studio/projects/${t.id}/carousel/carousel-4x5` })).json();
+    expect(strip.map((x: any) => x.kind === "slide" ? `s${x.n}` : `d${x.diagram}.${x.step}`)).toEqual(["s1", "s2", "d1.1", "d1.2", "s3", "s4"]);
+  });
+
+  it("puts the build-up before the closing slide when its place is the closing slide or missing", async () => {
+    for (const placeAfter of [4, 9, null]) {
+      const t = await setup({});
+      t.formats.placeAfter = placeAfter;
+      await t.approve();
+      const strip = (await t.app.inject({ url: `/api/studio/projects/${t.id}/carousel/carousel-4x5` })).json();
+      expect(strip.map((x: any) => x.kind === "slide" ? `s${x.n}` : `d${x.step}`), String(placeAfter)).toEqual(["s1", "s2", "s3", "d1", "d2", "s4"]);
+    }
+  });
+
+  it("pauses after the carousel with its build-up already in it", async () => {
+    const t = await setup({}, { pauseAfterCarousel: true });
+    await t.approve();
+    expect(await t.get()).toMatchObject({ state: "carousel" });
+    expect(t.formats.decks).toHaveLength(1);
+    expect(await pdfPages(t)).toBe(6);
+  });
+
+  it("a slide redo keeps the build-up in place and marks the diagrams out of date", async () => {
+    const t = await setup({ extract_rules: [[call("extract_rules", { pieceOnly: "Punchier.", always: [], settings: {} })]], revise_slides: [revise(3, "Loops win.")] });
+    await t.approve();
+    await t.post("/slides/3/redo", { comment: "Punchier." });
+    expect((await t.get()).derivedStale).toBe(true);
+    expect(await pdfPages(t)).toBe(6);
   });
 });

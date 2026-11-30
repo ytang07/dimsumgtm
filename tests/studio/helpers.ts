@@ -88,13 +88,32 @@ export async function setup(queues: Record<string, Reply[]>, opts: { fit?: FitFn
   const provider = router({ propose_angles: [[call("propose_angles", { angles: ANGLES })]], write_script: [(req) => [call("write_script", { slides: raw(passageIdsIn(req)) })]], ...queues });
   const stub = stubRender(opts.fit);
   // The infographic and diagram steps are recorded, not run: their own tests cover them.
-  const formats = { derives: [] as { n: number; note: string | null }[], produces: 0, fail: { derive: "", produce: "" } };
+  const formats = { derives: [] as { n: number; note: string | null }[], produces: 0, fail: { derive: "", produce: "" }, decks: [] as { n: number; preset: string }[], placeAfter: 2 as number | null };
   const deps: StudioDeps = {
     db, config, providerFor: (): ModelProvider => provider, render: stub.render,
     derive: async (_d, project, note) => {
       formats.derives.push({ n: getSlides(db, project.id).length, note });
       if (formats.fail.derive) throw new Error(formats.fail.derive);
-      saveDiagrams(db, project.id, [{ ...postFields, n: 1, title: "Loop", sourceImageId: null, nodes: [], edges: [], groups: [], steps: [], issues: [] }]);
+      const step = (caption: string) => ({ nodeIds: [], edgeIds: [], caption, claim: { ...postFields.answerClaim, text: caption } });
+      saveDiagrams(db, project.id, [{ ...postFields, n: 1, title: "Loop", sourceImageId: null, nodes: [], edges: [], groups: [], steps: [step("One."), step("Two.")], placeAfter: formats.placeAfter, issues: [] }]);
+    },
+    // Deck and still renders write small stand-in PNGs; decks are recorded.
+    renderDiagramDeck: async (input) => {
+      formats.decks.push({ n: input.diagram.n, preset: input.preset });
+      mkdirSync(input.outDir, { recursive: true });
+      return Array.from({ length: input.diagram.steps.length + 2 }, (_, i) => {
+        const p = join(input.outDir, `${input.preset}-diagram-${input.diagram.n}-${i + 1}.png`);
+        writeFileSync(p, PNG);
+        return p;
+      });
+    },
+    renderDiagramStills: async (input) => {
+      mkdirSync(input.outDir, { recursive: true });
+      return input.diagrams.map((d) => {
+        const p = join(input.outDir, `${input.preset}-diagram-${d.n}.png`);
+        writeFileSync(p, PNG);
+        return p;
+      });
     },
     produce: async () => {
       formats.produces++;

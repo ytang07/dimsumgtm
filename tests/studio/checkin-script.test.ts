@@ -126,7 +126,8 @@ describe("check-in 2: script", () => {
 
     const ok = await approve();
     expect(ok.statusCode).toBe(200);
-    expect(ok.json().state).toBe("rendering");
+    // The infographic and diagrams are planned first; the carousel renders next.
+    expect(["deriving", "rendering"]).toContain(ok.json().state);
     await whenIdle(id);
   });
 

@@ -79,7 +79,7 @@ describe("render, self-review and check-in 3", () => {
     await t.approve();
     const p = await t.get();
     expect(p.state).toBe("review");
-    const outs = p.outputs.filter((o: any) => o.kind === "png" || o.kind === "pdf").map((o: any) => [o.preset, o.kind, o.slideN]);
+    const outs = p.outputs.filter((o: any) => (o.kind === "png" || o.kind === "pdf") && o.format === "carousel").map((o: any) => [o.preset, o.kind, o.slideN]);
     expect(outs).toEqual([
       ["carousel-4x5", "pdf", null], ["carousel-4x5", "png", 1], ["carousel-4x5", "png", 2], ["carousel-4x5", "png", 3], ["carousel-4x5", "png", 4],
       ["landscape", "png", 1], ["landscape", "png", 2], ["landscape", "png", 3], ["landscape", "png", 4],
@@ -156,7 +156,7 @@ describe("render, self-review and check-in 3", () => {
   });
 
   it("downloads every PNG and PDF as one zip", async () => {
-    const t = await setup({});
+    const t = await setup({}, { formats: { carousel: true, infographic: false, diagram: false } });
     await t.approve();
     const res = await t.app.inject({ url: `/api/studio/projects/${t.id}/download` });
     expect(res.statusCode).toBe(200);
@@ -185,7 +185,7 @@ describe("render, self-review and check-in 3", () => {
     expect(p.slides.map((s: Slide) => s.slots.body ?? null)).toEqual([null, raw([])[1].slots.body, "Loops win.", null]);
     const after = p.outputs.find((o: any) => o.preset === "square" && o.kind === "pdf");
     expect(after.createdAt).toBeGreaterThanOrEqual(before.createdAt);
-    expect(p.outputs.filter((o: any) => o.kind === "pdf")).toHaveLength(2);
+    expect(p.outputs.filter((o: any) => o.kind === "pdf" && o.format === "carousel")).toHaveLength(2);
     expect(t.db.prepare("select checkin, comment from studio_checkins where project_id = ? and checkin = 3").all(t.id)).toEqual([{ checkin: 3, comment: "Make slide 3 punchier." }]);
   });
 

@@ -12,6 +12,7 @@ import { addCheckin, checkFormats, createProject, getOutputFiles, getOutputs, ge
 import { getModel } from "../../server/providers/registry";
 import { getImages } from "../library/store";
 import { reviseDiagram } from "./diagrams";
+import { mainSequence } from "./decks";
 import { checkDiagrams, hasSpecs, makeDiagramVideo, makeInfographic } from "./formats";
 import { reviseInfographic } from "./infographic";
 import { BusyError, exclusive, isBusy, redoSlide, runStage, schedulePreviews, scriptCtx, trackedProvider, type Stage, type StageOpts } from "./runner";
@@ -268,7 +269,8 @@ export async function projectRoutes(app: FastifyInstance, deps: StudioDeps) {
         setDiagramNote(db, project.id, note);
         return note;
       });
-      start(deps, project.id, "derive", { note: note ?? undefined });
+      // The diagrams were planned before the carousel: the comment revises them and the infographic, then they're made.
+      start(deps, project.id, "produce", { note: note ?? undefined });
       return { ...getProject(db, project.id)!, busy: true, savedRules };
     } catch (err) {
       if (err instanceof BusyError) return reply.code(409).send({ error: BUSY });
@@ -380,6 +382,15 @@ export async function projectRoutes(app: FastifyInstance, deps: StudioDeps) {
     step.claim = { ...step.claim, status: "kept", keptAt: now() };
     saveDiagrams(db, project.id, diagrams);
     return { diagrams };
+  });
+
+  // The main carousel at one size, in order, with the strongest diagram's build-up in its place.
+  app.get<{ Params: { id: string; preset: string } }>("/api/studio/projects/:id/carousel/:preset", async (req, reply) => {
+    const project = getProject(db, Number(req.params.id));
+    if (!project || !(req.params.preset in PRESETS)) return reply.code(404).send({ error: "Not found" });
+    return mainSequence(db, project.id, req.params.preset as PresetId).map((e) =>
+      e.kind === "slide" ? { kind: "slide", n: e.n, outputId: e.output.id, createdAt: e.output.createdAt } : { kind: "diagram", diagram: e.diagram, step: e.step, outputId: e.output.id, createdAt: e.output.createdAt },
+    );
   });
 
   app.post<{ Params: { id: string } }>("/api/studio/projects/:id/branch", async (req, reply) => {
