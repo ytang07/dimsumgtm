@@ -9,5 +9,5 @@ export interface Claim { text: string; kind: "fact" | "comparison" | "quote"; pa
 export interface Slide { n: number; layout: LayoutId; slots: Record<string, unknown>; figureImageId: number | null; take: string | null; claims: Claim[]; issues: string[]; changedInReview: boolean }
 export type ProjectState = "reading" | "angles" | "scripting" | "script" | "rendering" | "review" | "done" | "failed";
 export interface Angle { hook: string; audience: string; argument: string; slideCount: number }
-export interface Project { id: number; title: string; modelId: number; presets: PresetId[]; sourceIds: number[]; state: ProjectState; failedFrom: ProjectState | null; error: string | null; progress: string | null; angles: Angle[]; contextNote: string | null; chosenAngle: Angle | null; usage: { inputTokens: number; outputTokens: number }; createdAt: number; updatedAt: number }
+export interface Project { id: number; title: string; modelId: number; presets: PresetId[]; sourceIds: number[]; state: ProjectState; failedFrom: ProjectState | null; error: string | null; progress: string | null; angles: Angle[]; contextNote: string | null; chosenAngle: Angle | null; usage: { inputTokens: number; outputTokens: number }; animate: boolean; createdAt: number; updatedAt: number }
 export type PresetId = "carousel-4x5" | "square" | "landscape";

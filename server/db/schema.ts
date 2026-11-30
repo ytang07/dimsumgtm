@@ -232,4 +232,12 @@ export const MIGRATIONS: string[] = [
     slide_n integer, path text not null, created_at integer not null);
   create table if not exists studio_checkins (id integer primary key, project_id integer not null references studio_projects(id) on delete cascade, checkin integer not null, comment text not null, created_at integer not null);
   `,
+  `
+  create table studio_outputs_new (id integer primary key, project_id integer not null references studio_projects(id) on delete cascade, preset text not null,
+    kind text not null check (kind in ('png','pdf','preview','mp4','gif')), slide_n integer, path text not null, note text, created_at integer not null);
+  insert into studio_outputs_new (id, project_id, preset, kind, slide_n, path, created_at) select id, project_id, preset, kind, slide_n, path, created_at from studio_outputs;
+  drop table studio_outputs;
+  alter table studio_outputs_new rename to studio_outputs;
+  alter table studio_projects add column animate integer not null default 1;
+  `,
 ];

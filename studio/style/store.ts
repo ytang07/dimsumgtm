@@ -16,7 +16,13 @@ export interface BrandKit {
   placement: { logo: "cover-closing" | "all" | "none"; headshot: "cover-closing" | "none"; handle: "cover-closing" | "all" };
   colorsSampled: boolean;
 }
-export interface StudioSettings { maxWordsPerSlide: number; slideCount: { min: number; max: number }; defaultPresets: PresetId[] }
+export const MOTION_SPEEDS = ["slow", "normal", "fast"] as const;
+export const MOTION_ENTRANCES = ["fade", "rise", "none"] as const;
+export const MOTION_TRANSITIONS = ["fade", "slide", "none"] as const;
+// How the animation moves. emphasis = key numbers pop in with a scale; off means nothing zooms.
+export interface Motion { speed: (typeof MOTION_SPEEDS)[number]; entrance: (typeof MOTION_ENTRANCES)[number]; transition: (typeof MOTION_TRANSITIONS)[number]; emphasis: boolean }
+export const DEFAULT_MOTION: Motion = { speed: "normal", entrance: "rise", transition: "fade", emphasis: true };
+export interface StudioSettings { maxWordsPerSlide: number; slideCount: { min: number; max: number }; defaultPresets: PresetId[]; motion: Motion }
 export interface Rule { id: number; text: string; status: "active" | "replaced" | "deleted"; replacedBy: number | null; projectId: number | null; checkin: number | null; createdAt: number }
 
 export const DEFAULT_KIT: BrandKit = {
@@ -29,7 +35,7 @@ export const DEFAULT_KIT: BrandKit = {
   placement: { logo: "cover-closing", headshot: "cover-closing", handle: "cover-closing" },
   colorsSampled: false,
 };
-export const DEFAULT_SETTINGS: StudioSettings = { maxWordsPerSlide: 30, slideCount: { min: 5, max: 10 }, defaultPresets: ["carousel-4x5"] };
+export const DEFAULT_SETTINGS: StudioSettings = { maxWordsPerSlide: 30, slideCount: { min: 5, max: 10 }, defaultPresets: ["carousel-4x5"], motion: DEFAULT_MOTION };
 
 const mergeKit = (base: BrandKit, p: Partial<BrandKit>): BrandKit => ({
   ...base,
@@ -38,17 +44,18 @@ const mergeKit = (base: BrandKit, p: Partial<BrandKit>): BrandKit => ({
   fonts: { ...base.fonts, ...p.fonts },
   placement: { ...base.placement, ...p.placement },
 });
-const mergeSettings = (base: StudioSettings, p: Partial<StudioSettings>): StudioSettings => ({ ...base, ...p, slideCount: { ...base.slideCount, ...p.slideCount } });
+export type SettingsChange = Omit<Partial<StudioSettings>, "motion"> & { motion?: Partial<Motion> };
+const mergeSettings = (base: StudioSettings, p: SettingsChange): StudioSettings => ({ ...base, ...p, slideCount: { ...base.slideCount, ...p.slideCount }, motion: { ...base.motion, ...p.motion } });
 
 export function getBrand(db: Db): { kit: BrandKit; settings: StudioSettings } {
   const row = db.prepare("select kit, settings from studio_brand where user_id = 'local'").get() as { kit: string; settings: string } | undefined;
   return {
     kit: mergeKit(DEFAULT_KIT, parseJson<Partial<BrandKit>>(row?.kit, {})),
-    settings: mergeSettings(DEFAULT_SETTINGS, parseJson<Partial<StudioSettings>>(row?.settings, {})),
+    settings: mergeSettings(DEFAULT_SETTINGS, parseJson<SettingsChange>(row?.settings, {})),
   };
 }
 
-export function saveBrand(db: Db, patch: { kit?: Partial<BrandKit>; settings?: Partial<StudioSettings> }): { kit: BrandKit; settings: StudioSettings } {
+export function saveBrand(db: Db, patch: { kit?: Partial<BrandKit>; settings?: SettingsChange }): { kit: BrandKit; settings: StudioSettings } {
   const cur = getBrand(db);
   const next = { kit: mergeKit(cur.kit, patch.kit ?? {}), settings: mergeSettings(cur.settings, patch.settings ?? {}) };
   db.prepare(
@@ -101,6 +108,7 @@ export const SettingsPatch = z
     maxWordsPerSlide: z.number().int().min(5).max(200),
     slideCount: z.object({ min: z.number().int().min(1).max(30), max: z.number().int().min(1).max(30) }).refine((s) => s.min <= s.max, "slideCount.min must not exceed max"),
     defaultPresets: z.array(z.enum(["carousel-4x5", "square", "landscape"])).min(1),
+    motion: z.object({ speed: z.enum(MOTION_SPEEDS), entrance: z.enum(MOTION_ENTRANCES), transition: z.enum(MOTION_TRANSITIONS), emphasis: z.boolean() }).partial().strict(),
   })
   .partial()
   .strict();

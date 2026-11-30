@@ -13,10 +13,10 @@ const toProject = (db: Db, r: any): Project => ({
   id: r.id, title: r.title, modelId: r.model_id, presets: parseJson<PresetId[]>(r.presets, []),
   sourceIds: db.prepare("select source_id from studio_project_sources where project_id = ? order by rowid").all(r.id).map((x: any) => x.source_id as number),
   state: r.state, failedFrom: r.failed_from, error: r.error, progress: r.progress, angles: parseJson<Angle[]>(r.angles, []), contextNote: r.context_note,
-  chosenAngle: parseJson<Angle | null>(r.chosen_angle, null), usage: parseJson<Usage>(r.usage, ZERO_USAGE), createdAt: r.created_at, updatedAt: r.updated_at,
+  chosenAngle: parseJson<Angle | null>(r.chosen_angle, null), usage: parseJson<Usage>(r.usage, ZERO_USAGE), animate: r.animate !== 0, createdAt: r.created_at, updatedAt: r.updated_at,
 });
 
-export function createProject(db: Db, input: { title?: string; sourceIds: number[]; modelId: number; presets?: PresetId[] }): Project {
+export function createProject(db: Db, input: { title?: string; sourceIds: number[]; modelId: number; presets?: PresetId[]; animate?: boolean }): Project {
   const ids = [...new Set(input.sourceIds)];
   if (!ids.length) throw new ProjectInputError("Pick at least one source.");
   const sources = ids.map((id) => {
@@ -33,7 +33,7 @@ export function createProject(db: Db, input: { title?: string; sourceIds: number
   const t = now();
   const id = db.transaction(() => {
     const id = Number(
-      db.prepare("insert into studio_projects (title, model_id, presets, state, created_at, updated_at) values (?, ?, ?, 'reading', ?, ?)").run(title, input.modelId, json(presets), t, t)
+      db.prepare("insert into studio_projects (title, model_id, presets, animate, state, created_at, updated_at) values (?, ?, ?, ?, 'reading', ?, ?)").run(title, input.modelId, json(presets), input.animate === false ? 0 : 1, t, t)
         .lastInsertRowid,
     );
     const add = db.prepare("insert into studio_project_sources (project_id, source_id) values (?, ?)");
@@ -104,7 +104,7 @@ export function addCheckin(db: Db, projectId: number, checkin: number, comment: 
   db.prepare("insert into studio_checkins (project_id, checkin, comment, created_at) values (?, ?, ?, ?)").run(projectId, checkin, comment, now());
 }
 
-export interface Output { id: number; preset: PresetId; kind: "png" | "pdf" | "preview"; slideN: number | null; createdAt: number }
+export interface Output { id: number; preset: PresetId; kind: "png" | "pdf" | "preview" | "mp4" | "gif"; slideN: number | null; note: string | null; createdAt: number }
 export function getOutputs(db: Db, projectId: number): Output[] {
   return getOutputFiles(db, projectId).map(({ path: _path, ...o }) => o);
 }
@@ -118,7 +118,12 @@ export function setPresets(db: Db, id: number, presets: PresetId[]): void {
   db.prepare("update studio_projects set presets = ?, updated_at = ? where id = ? and user_id = 'local'").run(json(presets), now(), id);
 }
 
-export function setProgress(db: Db, id: number, progress: string): void {
+export function setAnimate(db: Db, id: number, on: boolean): void {
+  db.prepare("update studio_projects set animate = ?, updated_at = ? where id = ? and user_id = 'local'").run(on ? 1 : 0, now(), id);
+}
+
+// Progress text alone, or null to clear it.
+export function setProgress(db: Db, id: number, progress: string | null): void {
   db.prepare("update studio_projects set progress = ? where id = ? and user_id = 'local'").run(progress, id);
 }
 
@@ -127,7 +132,7 @@ export function getOutputFiles(db: Db, projectId: number): OutputFile[] {
   return db
     .prepare("select o.* from studio_outputs o join studio_projects p on p.id = o.project_id where p.user_id = 'local' and o.project_id = ? order by o.preset, o.kind, o.slide_n")
     .all(projectId)
-    .map((r: any) => ({ id: r.id, preset: r.preset, kind: r.kind, slideN: r.slide_n, createdAt: r.created_at, path: r.path }));
+    .map((r: any) => ({ id: r.id, preset: r.preset, kind: r.kind, slideN: r.slide_n, note: r.note ?? null, createdAt: r.created_at, path: r.path }));
 }
 
 // On boot nothing is running, so any project or source still marked as working was cut off.

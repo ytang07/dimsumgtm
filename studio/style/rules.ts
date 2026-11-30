@@ -2,9 +2,9 @@ import { z } from "zod";
 import type { Db } from "../../server/db/client";
 import type { ModelProvider } from "../../server/providers/types";
 import { zodProblem } from "../create/tool";
-import { addRule, saveBrand, SettingsPatch, type Rule, type StudioSettings } from "./store";
+import { addRule, MOTION_ENTRANCES, MOTION_SPEEDS, MOTION_TRANSITIONS, saveBrand, SettingsPatch, type Rule, type SettingsChange } from "./store";
 
-export interface Extracted { pieceOnly: string; always: { text: string; replaces: number[] }[]; settings: Partial<StudioSettings> }
+export interface Extracted { pieceOnly: string; always: { text: string; replaces: number[] }[]; settings: SettingsChange }
 
 const Args = z.object({
   pieceOnly: z.string().default(""),
@@ -33,6 +33,16 @@ const TOOL = {
           maxWordsPerSlide: { type: "number" },
           slideCount: { type: "object", properties: { min: { type: "number" }, max: { type: "number" } }, required: ["min", "max"] },
           defaultPresets: { type: "array", items: { type: "string", enum: ["carousel-4x5", "square", "landscape"] } },
+          motion: {
+            type: "object",
+            description: "Only the animation fields the rule changes.",
+            properties: {
+              speed: { type: "string", enum: [...MOTION_SPEEDS] },
+              entrance: { type: "string", enum: [...MOTION_ENTRANCES] },
+              transition: { type: "string", enum: [...MOTION_TRANSITIONS] },
+              emphasis: { type: "boolean", description: "false means nothing zooms or pops." },
+            },
+          },
         },
       },
     },
@@ -47,6 +57,7 @@ export async function extractRules(provider: ModelProvider, comment: string, act
     "Write each rule as a short, self-contained sentence.",
     '"replaces" lists the ids of the active rules on the same subject as the new rule, so the old one is retired.',
     '"settings" is filled only when a rule sets words per slide, slide count or default presets.',
+    '"settings.motion" is filled when a rule is about the animation: its pace (speed), how text enters (entrance), transitions between slides, or zoom/emphasis.',
     "Active rules:",
     active.length ? active.map((r) => `[#${r.id}] ${r.text}`).join("\n") : "(none)",
   ].join("\n");
