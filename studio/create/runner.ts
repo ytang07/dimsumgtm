@@ -7,12 +7,14 @@ import { getAsset } from "../assets";
 import { getImages, getPassages, getSource } from "../library/store";
 import { studioPaths } from "../paths";
 import { getBrand, listRules } from "../style/store";
-import type { Angle, Project, ProjectState, Source } from "../types";
+import type { Angle, PresetId, Project, ProjectState, Slide, Source } from "../types";
 import { proposeAngles } from "./angles";
 import { buildSourceContext } from "./context";
-import { addUsage, getProject, getSlides, saveSlides, setState } from "./projects";
-import type { RenderInput } from "./render";
-import { writeScript, type ScriptCtx } from "./script";
+import { PRESETS } from "./presets";
+import { addUsage, getOutputFiles, getProject, getSlides, saveSlides, setProgress, setState } from "./projects";
+import type { FitReport, RenderedSlide, RenderInput } from "./render";
+import { CHECK_SOURCE, deterministicIssues, NO_LOGO, reviewSlides, type Problem } from "./review";
+import { reviseSlides, RevisionRefusedError, writeScript, type ScriptCtx } from "./script";
 
 export type Stage = "angles" | "script" | "render";
 export type StageOpts = { feedback?: { comment: string; previous: Angle[] }; note?: string };
@@ -132,8 +134,137 @@ export function schedulePreviews(deps: StudioDeps, projectId: number): void {
   void task.finally(() => previewing.get(projectId) === task && previewing.delete(projectId));
 }
 
-async function render(_deps: StudioDeps, _project: Project, _opts: StageOpts) {
-  throw new Error("Rendering isn't available yet.");
+const MAX_FIX_ROUNDS = 2;
+const NO_FIT: FitReport = { overflow: [], shrunk: [], figureTooSmall: false };
+const outDir = (deps: StudioDeps, projectId: number) => join(studioPaths(deps.config.studioDir).projects, String(projectId), "out");
+const renderer = async (deps: StudioDeps) => deps.render ?? (await import("./render")).renderSlides;
+
+// Each preset's latest render, by slide number.
+type Rendered = Map<PresetId, Map<number, RenderedSlide>>;
+
+const contentKey = (s: Slide) => JSON.stringify([s.layout, s.slots, s.figureImageId, s.take]);
+// Slides that differ from the slide that was at their position. A split shifts the slides after it, and files are named by position.
+const changedAt = (old: Slide[], next: Slide[]) => new Set(next.filter((s, i) => !old[i] || contentKey(old[i]) !== contentKey(s)).map((s) => s.n));
+
+// Renders `only` (or every slide, for a preset with nothing rendered yet) for each preset; returns the fresh renders.
+async function renderInto(deps: StudioDeps, projectId: number, slides: Slide[], rendered: Rendered, only: Set<number> | null): Promise<RenderedSlide[]> {
+  const { db } = deps;
+  const render = await renderer(deps);
+  const kit = getBrand(db).kit;
+  const fresh: RenderedSlide[] = [];
+  for (const [preset, done] of rendered) {
+    for (const n of [...done.keys()]) if (n > slides.length) done.delete(n);
+    const some = only && done.size ? slides.filter((s) => only.has(s.n)) : slides;
+    if (!some.length) continue;
+    for (const r of await render({ slides: some, kit, preset, outDir: outDir(deps, projectId), ...resolvers(db) })) {
+      done.set(r.n, r);
+      fresh.push(r);
+    }
+  }
+  return fresh;
+}
+
+function renderedFromOutputs(db: Db, project: Project): Rendered {
+  const rendered: Rendered = new Map(project.presets.map((p) => [p, new Map()]));
+  for (const o of getOutputFiles(db, project.id)) if (o.kind === "png" && o.slideN != null) rendered.get(o.preset)?.set(o.slideN, { n: o.slideN, path: o.path, fit: NO_FIT });
+  return rendered;
+}
+
+// Replaces the project's PNG and PDF outputs with `rendered`, builds each PDF from its PNGs, and removes files nothing points at.
+async function writeOutputs(deps: StudioDeps, projectId: number, slideCount: number, rendered: Rendered): Promise<void> {
+  const { db } = deps;
+  const { assemblePdf } = await import("./render");
+  const dir = outDir(deps, projectId);
+  mkdirSync(dir, { recursive: true });
+  const rows: { preset: PresetId; kind: "png" | "pdf"; n: number | null; path: string }[] = [];
+  for (const [preset, done] of rendered) {
+    const pngs = [...done.values()].filter((r) => r.n <= slideCount).sort((a, b) => a.n - b.n);
+    rows.push(...pngs.map((r) => ({ preset, kind: "png" as const, n: r.n, path: r.path })));
+    if (PRESETS[preset].pdf) {
+      const path = join(dir, `${preset}.pdf`);
+      await assemblePdf(pngs.map((r) => r.path), path);
+      rows.push({ preset, kind: "pdf", n: null, path });
+    }
+  }
+  db.transaction(() => {
+    db.prepare("delete from studio_outputs where project_id = ? and kind in ('png', 'pdf')").run(projectId);
+    const add = db.prepare("insert into studio_outputs (project_id, preset, kind, slide_n, path, created_at) values (?, ?, ?, ?, ?, ?)");
+    rows.forEach((r) => add.run(projectId, r.preset, r.kind, r.n, r.path, now()));
+  })();
+  const keep = new Set(rows.map((r) => r.path));
+  for (const f of readdirSync(dir)) if (!keep.has(join(dir, f))) rmSync(join(dir, f), { force: true });
+}
+
+// A slide the review changed whose claims no longer trace is shown at check-in 3 instead of blocking it.
+const withSourceNote = (s: Slide, issues: string[], changed = s.changedInReview): Slide => ({ ...s, issues: changed && s.claims.some((c) => c.status === "flagged") ? [...issues, CHECK_SOURCE] : issues });
+
+const fixInstruction = (problems: Problem[]) =>
+  ["Fix these problems found in the rendered slides. Shorten or re-flow the text, change the layout, or split a crowded slide in two.", ...problems.map((p) => `- Slide ${p.n}: ${p.issue}`)].join("\n");
+
+async function reviewAll(deps: StudioDeps, provider: ModelProvider, slides: Slide[], rendered: Rendered): Promise<Problem[]> {
+  const { db } = deps;
+  const kit = getBrand(db).kit;
+  const rules = listRules(db);
+  const all: Problem[] = [];
+  for (const [preset, done] of rendered) {
+    for (const p of await reviewSlides(provider, slides, [...done.values()], rules, kit)) {
+      const issue = rendered.size > 1 && p.issue !== NO_LOGO ? `${p.issue} (${PRESETS[preset].label})` : p.issue;
+      if (!all.some((a) => a.n === p.n && a.issue === issue)) all.push({ n: p.n, issue });
+    }
+  }
+  return all;
+}
+
+async function render(deps: StudioDeps, project: Project, _opts: StageOpts) {
+  const { db } = deps;
+  const id = project.id;
+  // Previews and the final render never run at once.
+  await whenPreviewsIdle(id);
+  const provider = trackedProvider(deps, id);
+  const ctx = scriptCtx(db, project);
+  let slides = saveSlides(db, id, getSlides(db, id).map((s) => ({ ...s, issues: [], changedInReview: false })));
+  const rendered: Rendered = new Map(project.presets.map((p) => [p, new Map()]));
+  await renderInto(deps, id, slides, rendered, null);
+  setProgress(db, id, "Checking the slides");
+  let problems = await reviewAll(deps, provider, slides, rendered);
+
+  for (let round = 0; round < MAX_FIX_ROUNDS; round++) {
+    const fix = problems.filter((p) => p.issue !== NO_LOGO);
+    if (!fix.length) break;
+    const target = [...new Set(fix.map((p) => p.n))].sort((a, b) => a - b);
+    setProgress(db, id, `Fixing slide${target.length === 1 ? "" : "s"} ${target.join(", ")}`);
+    let next: Slide[];
+    try {
+      next = await reviseSlides(provider, ctx, slides, fixInstruction(fix), target);
+    } catch (err) {
+      if (err instanceof RevisionRefusedError) break; // the problems stay on the slides for check-in 3
+      throw err;
+    }
+    const changed = changedAt(slides, next);
+    const before = new Set(slides.map(contentKey));
+    slides = saveSlides(db, id, next.map((s) => (changed.has(s.n) && !before.has(contentKey(s)) ? { ...s, changedInReview: true } : s)));
+    await renderInto(deps, id, slides, rendered, changed);
+    setProgress(db, id, "Checking the slides");
+    problems = await reviewAll(deps, provider, slides, rendered);
+  }
+
+  slides = saveSlides(db, id, slides.map((s) => withSourceNote(s, problems.filter((p) => p.n === s.n).map((p) => p.issue))));
+  await writeOutputs(deps, id, slides.length, rendered);
+  setState(db, id, "review");
+}
+
+// Check-in 3: revises slide n from Yujian's comment, re-renders what changed for every preset and rebuilds the PDFs.
+export async function redoSlide(deps: StudioDeps, project: Project, n: number, instruction: string): Promise<Slide[]> {
+  const { db } = deps;
+  const slides = getSlides(db, project.id);
+  const next = await reviseSlides(trackedProvider(deps, project.id), scriptCtx(db, project), slides, instruction, [n]);
+  const changed = changedAt(slides, next);
+  const rendered = renderedFromOutputs(db, project);
+  const fresh = await renderInto(deps, project.id, next, rendered, changed);
+  const found = deterministicIssues(next, fresh, getBrand(db).kit);
+  const saved = saveSlides(db, project.id, next.map((s) => (changed.has(s.n) ? withSourceNote(s, [...new Set(found.filter((p) => p.n === s.n).map((p) => p.issue))], true) : s)));
+  await writeOutputs(deps, project.id, saved.length, rendered);
+  return saved;
 }
 
 const STAGES: Record<Stage, (deps: StudioDeps, project: Project, opts: StageOpts) => Promise<void>> = { angles, script, render };

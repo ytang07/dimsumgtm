@@ -106,13 +106,38 @@ export function addCheckin(db: Db, projectId: number, checkin: number, comment: 
 
 export interface Output { id: number; preset: PresetId; kind: "png" | "pdf" | "preview"; slideN: number | null; createdAt: number }
 export function getOutputs(db: Db, projectId: number): Output[] {
-  return db
-    .prepare("select o.* from studio_outputs o join studio_projects p on p.id = o.project_id where p.user_id = 'local' and o.project_id = ? order by o.preset, o.kind, o.slide_n")
-    .all(projectId)
-    .map((r: any) => ({ id: r.id, preset: r.preset, kind: r.kind, slideN: r.slide_n, createdAt: r.created_at }));
+  return getOutputFiles(db, projectId).map(({ path: _path, ...o }) => o);
 }
 
 export function latestModelId(db: Db): number | null {
   const r = db.prepare("select model_id from studio_projects where user_id = 'local' order by created_at desc, id desc limit 1").get() as { model_id: number } | undefined;
   return r?.model_id ?? null;
+}
+
+export function setPresets(db: Db, id: number, presets: PresetId[]): void {
+  db.prepare("update studio_projects set presets = ?, updated_at = ? where id = ? and user_id = 'local'").run(json(presets), now(), id);
+}
+
+export function setProgress(db: Db, id: number, progress: string): void {
+  db.prepare("update studio_projects set progress = ? where id = ? and user_id = 'local'").run(progress, id);
+}
+
+export type OutputFile = Output & { path: string };
+export function getOutputFiles(db: Db, projectId: number): OutputFile[] {
+  return db
+    .prepare("select o.* from studio_outputs o join studio_projects p on p.id = o.project_id where p.user_id = 'local' and o.project_id = ? order by o.preset, o.kind, o.slide_n")
+    .all(projectId)
+    .map((r: any) => ({ id: r.id, preset: r.preset, kind: r.kind, slideN: r.slide_n, createdAt: r.created_at, path: r.path }));
+}
+
+// On boot nothing is running, so any project or source still marked as working was cut off.
+export function recoverStudio(db: Db): number {
+  return db.transaction(() => {
+    db.prepare("update studio_sources set status = 'failed', error = 'Agent Hub stopped while reading this. Press Refresh.' where status = 'reading' and user_id = 'local'").run();
+    return db
+      .prepare(
+        "update studio_projects set failed_from = state, state = 'failed', progress = null, error = 'Agent Hub stopped while this was running. Press Retry.', updated_at = ? where state in ('reading', 'scripting', 'rendering') and user_id = 'local'",
+      )
+      .run(now()).changes;
+  })();
 }

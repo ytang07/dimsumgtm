@@ -1,5 +1,5 @@
 import type { z } from "zod";
-import type { ModelProvider, ToolSpec } from "../../server/providers/types";
+import type { ModelProvider, Part, ToolSpec } from "../../server/providers/types";
 
 // Zod 4's message is a JSON dump; this reads as "angles: Too small: expected array to have >=3 items".
 export const zodProblem = (error: z.ZodError) =>
@@ -13,9 +13,9 @@ export type Parsed<T> = { ok: true; value: T } | { ok: false; error: string };
 // One forced tool call; an invalid answer is retried once with the problem appended, then fails with `failure`.
 export async function callTool<T>(
   provider: ModelProvider,
-  opts: { system: string; user: string; tool: ToolSpec; maxTokens: number; parse: (args: unknown) => Parsed<T>; failure: string },
+  opts: { system: string; user: string; parts?: Part[]; tool: ToolSpec; maxTokens: number; parse: (args: unknown) => Parsed<T>; failure: string },
 ): Promise<T> {
-  const base = { role: "user" as const, content: [{ type: "text" as const, text: opts.user }] };
+  const base = { role: "user" as const, content: [{ type: "text" as const, text: opts.user }, ...(opts.parts ?? [])] };
   let problem = "";
   for (let attempt = 0; attempt < 2; attempt++) {
     const messages = problem

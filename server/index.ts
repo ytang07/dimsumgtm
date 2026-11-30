@@ -16,6 +16,7 @@ import { tagNewPosts } from "./topics/tag";
 import { recoverPosting } from "./publish/post";
 import { postNow, startScheduler } from "./publish/scheduler";
 import { createKeepAwake, createNotifier } from "./publish/system";
+import { recoverStudio } from "../studio/create/projects";
 
 const config = loadConfig();
 const db = openDb(config.dbPath);
@@ -28,6 +29,9 @@ const notify = createNotifier();
 const publishDeps = { db, browsers, home: config.home, connectors: builtinConnectors, artifactsDir: config.artifactsDir, notify, keepAwake: createKeepAwake() };
 const unsure = recoverPosting(db);
 if (unsure) notify(`${unsure} post(s) were interrupted. Check the Publish page.`);
+const stoppedProjects = recoverStudio(db);
+// Bundling the slide templates takes a while; start it now so the first render doesn't wait. A failure is retried at render time.
+void import("../studio/create/render").then((m) => m.getBundle()).catch(() => {});
 seedEnvModel(db, secrets);
 
 const app = await buildApp({
@@ -73,6 +77,7 @@ await app.listen({ host: config.host, port: config.port });
 stopScheduler = startScheduler(publishDeps);
 console.log(`Agent Hub is running at http://${config.host}:${config.port}`);
 console.log(`Data: ${config.home}${recovered ? ` (marked ${recovered} unfinished run(s) as interrupted)` : ""}`);
+if (stoppedProjects) console.log(`${stoppedProjects} studio project(s) were interrupted. Open them in the studio and press Retry.`);
 if (!secrets.get("ANTHROPIC_API_KEY") && !secrets.get("AZURE_OPENAI_API_KEY")) {
   console.log(`No API keys found. Copy .env.local.example to .env.local and add at least one key.`);
 }

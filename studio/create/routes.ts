@@ -1,12 +1,14 @@
-import { createReadStream, existsSync } from "node:fs";
+import { createReadStream, existsSync, readFileSync } from "node:fs";
+import { zipSync, type Zippable } from "fflate";
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { now } from "../../server/db/client";
 import type { StudioDeps } from "../library/add";
 import { applyExtracted, extractRules } from "../style/rules";
 import { listRules, type Rule } from "../style/store";
-import type { PresetId, Project, Slide } from "../types";
-import { addCheckin, createProject, getOutputs, getProject, getSlides, listProjects, ProjectInputError, saveSlides, setChosenAngle } from "./projects";
-import { BusyError, exclusive, isBusy, runStage, schedulePreviews, scriptCtx, trackedProvider, type Stage, type StageOpts } from "./runner";
+import type { PresetId, Project, ProjectState, Slide } from "../types";
+import { PRESETS } from "./presets";
+import { addCheckin, createProject, getOutputFiles, getOutputs, getProject, getSlides, listProjects, ProjectInputError, saveSlides, setChosenAngle, setPresets, setState } from "./projects";
+import { BusyError, exclusive, isBusy, redoSlide, runStage, schedulePreviews, scriptCtx, trackedProvider, type Stage, type StageOpts } from "./runner";
 import { carryKept, reviseSlides, SlidesInput, toSlides, withCredits } from "./script";
 import { zodProblem } from "./tool";
 import { checkSlides, headingOf } from "./trace";
@@ -21,6 +23,12 @@ const anglesContext = (p: Project) =>
 
 const scriptContext = (p: Project, slides: Slide[]) =>
   `Check-in 2 (script) for the carousel "${p.title}". Slides shown:\n${slides.map((s) => `${s.n}. ${s.layout}: ${headingOf(s)}`).join("\n")}`;
+
+const reviewContext = (p: Project, slides: Slide[], n: number) =>
+  `Check-in 3 (finished slides) for the carousel "${p.title}". Yujian is commenting on slide ${n}. Slides:\n${slides.map((s) => `${s.n}. ${s.layout}: ${headingOf(s)}`).join("\n")}`;
+
+const RETRY: Partial<Record<ProjectState, Stage>> = { reading: "angles", scripting: "script", rendering: "render" };
+const slug = (title: string) => title.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 80) || "carousel";
 
 const plural = (k: number) => `${k} claim${k === 1 ? " is" : "s are"}`;
 
@@ -166,5 +174,99 @@ export async function projectRoutes(app: FastifyInstance, deps: StudioDeps) {
       : undefined;
     if (!row || !existsSync(row.path)) return reply.code(404).send({ error: "Not found" });
     return reply.type("image/png").send(createReadStream(row.path));
+  });
+  // Actions on a project that must not be working on anything.
+  const idle = (id: number, reply: FastifyReply, states: ProjectState[], wrong: string): Project | undefined => {
+    const project = getProject(db, id);
+    if (!project) return void reply.code(404).send({ error: "Not found" });
+    if (isBusy(project.id)) return void reply.code(409).send({ error: BUSY });
+    if (!states.includes(project.state)) return void reply.code(409).send({ error: wrong });
+    return project;
+  };
+
+  app.post<{ Params: { id: string } }>("/api/studio/projects/:id/retry", async (req, reply) => {
+    const project = idle(Number(req.params.id), reply, ["failed"], "Only a failed project can be retried.");
+    if (!project) return;
+    const stage = project.failedFrom && RETRY[project.failedFrom];
+    if (!stage) return reply.code(409).send({ error: "This project can't tell which step to retry." });
+    start(deps, project.id, stage);
+    return getProject(db, project.id);
+  });
+
+  app.post<{ Params: { id: string; n: string }; Body: { comment?: unknown } }>("/api/studio/projects/:id/slides/:n/redo", async (req, reply) => {
+    const project = idle(Number(req.params.id), reply, ["review"], "Slides can only be redone at check-in 3.");
+    if (!project) return;
+    const n = Number(req.params.n);
+    const slides = getSlides(db, project.id);
+    if (!slides.some((s) => s.n === n)) return reply.code(404).send({ error: "Not found" });
+    const comment = typeof req.body?.comment === "string" ? req.body.comment.trim() : "";
+    if (!comment) return reply.code(400).send({ error: "Say what to change on this slide." });
+    addCheckin(db, project.id, 3, comment);
+    let savedRules: Rule[] = [];
+    try {
+      return await exclusive(project.id, async () => {
+        const extracted = await extractRules(trackedProvider(deps, project.id), comment, listRules(db), reviewContext(project, slides, n));
+        savedRules = applyExtracted(db, extracted, { projectId: project.id, checkin: 3 });
+        // A comment that's only a standing rule still applies to this slide.
+        const saved = await redoSlide(deps, getProject(db, project.id)!, n, extracted.pieceOnly.trim() || comment);
+        return { slides: saved, outputs: getOutputs(db, project.id), savedRules };
+      });
+    } catch (err) {
+      if (err instanceof BusyError) return reply.code(409).send({ error: BUSY });
+      return reply.code(502).send({ error: (err as Error).message, savedRules });
+    }
+  });
+
+  app.post<{ Params: { id: string }; Body: { presets?: unknown } | undefined }>("/api/studio/projects/:id/rerender", async (req, reply) => {
+    const project = idle(Number(req.params.id), reply, ["review", "done"], "Only finished slides can be re-rendered.");
+    if (!project) return;
+    const presets = req.body?.presets;
+    if (presets !== undefined) {
+      if (!Array.isArray(presets) || !presets.length) return reply.code(400).send({ error: "Pick at least one preset." });
+      const bad = presets.find((p) => typeof p !== "string" || !(p in PRESETS));
+      if (bad !== undefined) return reply.code(400).send({ error: `Unknown preset "${String(bad)}".` });
+      setPresets(db, project.id, [...new Set(presets as PresetId[])]);
+    }
+    start(deps, project.id, "render");
+    return getProject(db, project.id);
+  });
+
+  app.post<{ Params: { id: string } }>("/api/studio/projects/:id/branch", async (req, reply) => {
+    const project = getProject(db, Number(req.params.id));
+    if (!project) return reply.code(404).send({ error: "Not found" });
+    try {
+      const branch = createProject(db, { title: `${project.title} (branch)`, sourceIds: project.sourceIds, modelId: project.modelId, presets: project.presets });
+      start(deps, branch.id, "angles");
+      return branch;
+    } catch (err) {
+      if (err instanceof ProjectInputError) return reply.code(400).send({ error: err.message });
+      throw err;
+    }
+  });
+
+  app.post<{ Params: { id: string } }>("/api/studio/projects/:id/finish", async (req, reply) => {
+    const project = idle(Number(req.params.id), reply, ["review"], "Only a project at check-in 3 can be finished.");
+    if (!project) return;
+    setState(db, project.id, "done");
+    return getProject(db, project.id);
+  });
+
+  app.get<{ Params: { id: string; outputId: string } }>("/api/studio/projects/:id/outputs/:outputId", async (req, reply) => {
+    const out = getOutputFiles(db, Number(req.params.id)).find((o) => o.id === Number(req.params.outputId));
+    if (!out || !existsSync(out.path)) return reply.code(404).send({ error: "Not found" });
+    return reply.type(out.kind === "pdf" ? "application/pdf" : "image/png").send(createReadStream(out.path));
+  });
+
+  app.get<{ Params: { id: string } }>("/api/studio/projects/:id/download", async (req, reply) => {
+    const project = getProject(db, Number(req.params.id));
+    if (!project) return reply.code(404).send({ error: "Not found" });
+    const outs = getOutputFiles(db, project.id).filter((o) => o.kind !== "preview" && existsSync(o.path));
+    if (!outs.length) return reply.code(404).send({ error: "Nothing has been rendered yet." });
+    // PNGs are already compressed; storing them keeps the zip fast.
+    const files: Zippable = Object.fromEntries(outs.map((o) => [o.kind === "pdf" ? `${o.preset}.pdf` : `${o.preset}/${o.slideN}.png`, [new Uint8Array(readFileSync(o.path)), { level: 0 }]]));
+    return reply
+      .type("application/zip")
+      .header("content-disposition", `attachment; filename="${slug(project.title)}.zip"`)
+      .send(Buffer.from(zipSync(files)));
   });
 }
