@@ -41,6 +41,7 @@ export async function readBlog(url: string, opts: { launch?: () => Promise<Brows
       if (el.parentElement?.closest("p, li, blockquote")) continue; // the outer element already carries this text
       paragraphs.push({ section, text });
     }
+    if (!paragraphs.length) throw new ReadError(NO_ARTICLE); // text only in code, tables or loose spans
 
     const images: ReadResult["images"] = [];
     const seen = new Set<string>();

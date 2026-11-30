@@ -28,13 +28,14 @@ beforeAll(async () => {
     const url = req.url ?? "";
     const send = (type: string, body: Buffer | string, status = 200) => { res.writeHead(status, { "content-type": type }); res.end(body); };
     if (url.startsWith("/api/query")) {
-      if (url.includes("id_list=2611.01234") || url.includes("id_list=2611.99999")) return send("application/atom+xml", fixture("arxiv-atom.xml"));
+      if (url.includes("id_list=2611.01234") || url.includes("id_list=2611.99999") || url.includes("id_list=2611.88888")) return send("application/atom+xml", fixture("arxiv-atom.xml"));
       return send("application/atom+xml", '<feed xmlns="http://www.w3.org/2005/Atom"></feed>');
     }
     if (url === "/html/2611.01234") return send("text/html", fixture("arxiv-html.html"));
     if (url === "/figs/fig1.png") return send("image/png", figure);
     if (url === "/figs/tiny.png") return send("image/png", tiny);
-    if (url === "/pdf/2611.99999") return send("application/pdf", pdf);
+    if (url === "/html/2611.88888") return send("text/html", "<html><body><p>Conversion failed.</p></body></html>");
+    if (url === "/pdf/2611.99999" || url === "/pdf/2611.88888") return send("application/pdf", pdf);
     send("text/plain", "not found", 404);
   });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
@@ -49,6 +50,8 @@ describe("parseArxivId", () => {
     ["https://www.arxiv.org/pdf/2611.01234v3", "2611.01234"],
     ["https://arxiv.org/html/2611.01234v1", "2611.01234"],
     ["https://arxiv.org/abs/cs/0112017", "cs/0112017"],
+    ["https://arxiv.org/abs/2611.01234/", "2611.01234"],
+    ["https://arxiv.org/html/2611.01234v1/", "2611.01234"],
     ["https://example.com/x", null],
     ["https://example.com/abs/2611.01234", null],
     ["not a url", null],
@@ -71,6 +74,11 @@ describe("readArxiv", () => {
     const r = await readArxiv("2611.99999", { base, apiBase: base });
     expect(r).toMatchObject({ kind: "arxiv", origin: "https://arxiv.org/abs/2611.99999", authors: ["Ada Lovelace", "Alan Turing"] });
     expect(r.paragraphs.length).toBeGreaterThan(0);
+  });
+  it("falls back to the PDF when the HTML version has no paragraphs", async () => {
+    const r = await readArxiv("2611.88888", { base, apiBase: base });
+    expect(r).toMatchObject({ kind: "arxiv", origin: "https://arxiv.org/abs/2611.88888" });
+    expect(r.paragraphs.map((p) => p.text).join(" ")).toMatch(/verify their own work/);
   });
   it("rejects an id arXiv doesn't know", async () => {
     await expect(readArxiv("2611.00000", { base, apiBase: base })).rejects.toThrow(new ReadError("arXiv has no paper with id 2611.00000."));

@@ -16,7 +16,7 @@ export function parseArxivId(url: string): string | null {
   let u: URL;
   try { u = new URL(url); } catch { return null; }
   if (u.hostname !== "arxiv.org" && u.hostname !== "www.arxiv.org") return null;
-  const m = u.pathname.match(/^\/(?:abs|pdf|html)\/(.+?)$/);
+  const m = u.pathname.replace(/\/+$/, "").match(/^\/(?:abs|pdf|html)\/(.+?)$/);
   if (!m) return null;
   const id = m[1].replace(/\.pdf$/, "").replace(/v\d+$/, "");
   return NEW_ID.test(id) || OLD_ID.test(id) ? id : null;
@@ -45,13 +45,15 @@ export async function readArxiv(id: string, opts: { base?: string; apiBase?: str
   const ms = Date.parse(clean(entry.querySelector("published")?.textContent));
   const publishedAt = Number.isNaN(ms) ? null : ms;
 
-  const page = await get(`${base}/html/${id}`);
-  if (page.status === 404) {
+  const fromPdf = async (): Promise<ReadResult> => {
     const pdf = await get(`${base}/pdf/${id}`);
     if (!pdf.ok) throw new ReadError(`arXiv returned ${pdf.status}.`);
     const r = await readPdf(Buffer.from(await pdf.arrayBuffer()), origin);
     return { ...r, kind: "arxiv", origin, title: title || r.title, authors, publishedAt };
-  }
+  };
+
+  const page = await get(`${base}/html/${id}`);
+  if (page.status === 404) return fromPdf();
   if (!page.ok) throw new ReadError(`arXiv returned ${page.status}.`);
 
   const pageUrl = page.url || `${base}/html/${id}`;
@@ -69,7 +71,7 @@ export async function readArxiv(id: string, opts: { base?: string; apiBase?: str
     const text = clean(el.textContent);
     if (text) paragraphs.push({ section: headingOf(el.closest("section")), text });
   }
-  if (!paragraphs.length) throw new ReadError("Couldn't read the text of this arXiv paper.");
+  if (!paragraphs.length) return fromPdf(); // an HTML version that failed to convert
 
   const images: ReadResult["images"] = [];
   const seen = new Set<string>();
