@@ -3,15 +3,16 @@ import { basename, join } from "node:path";
 import { now, type Db } from "../../server/db/client";
 import { getModel } from "../../server/providers/registry";
 import type { StudioDeps } from "../library/add";
-import { getImages } from "../library/store";
+import { getImages, getSource } from "../library/store";
 import { getBrand, listRules } from "../style/store";
-import type { Infographic, Project } from "../types";
-import { deriveDiagrams } from "./diagrams";
+import type { Diagram, Infographic, Project } from "../types";
+import { deriveDiagrams, reviseDiagram } from "./diagrams";
+import { layoutDiagram } from "./layout";
 import { deriveInfographic, reviseInfographic } from "./infographic";
-import { presetsFor } from "./presets";
+import { PRESETS, presetsFor } from "./presets";
 import { getDiagrams, getInfographic, getOutputFiles, getSlides, saveDiagrams, saveInfographic, setProgress } from "./projects";
 import type { FitReport } from "./render";
-import { infographicIssues, reportOnly, reviewInfographic } from "./review";
+import { infographicIssues, NO_VISION, reportOnly, reviewDiagrams, reviewInfographic, TOO_DENSE } from "./review";
 import { outDir, projectDir, resolvers, scriptCtx, trackedProvider } from "./runner";
 
 export type DeriveFn = (deps: StudioDeps, project: Project, note: string | null) => Promise<void>;
@@ -42,7 +43,121 @@ export const deriveFormats: DeriveFn = async (deps, project, note) => {
 // Renders, reviews and stores the infographic and diagram video.
 export const produceFormats: ProduceFn = async (deps, project) => {
   if (project.formats.infographic && getInfographic(deps.db, project.id)) await makeInfographic(deps, project, "full");
+  if (project.formats.diagram && getDiagrams(deps.db, project.id).length) {
+    const stills = await checkDiagrams(deps, project, "full");
+    await makeDiagramVideo(deps, project, stills);
+  }
 };
+
+// "Redrawn from <source>, Figure 3" for a redraw's title card; null (the card says "How it works") for a flow.
+function figureNotes(db: Db, project: Project, diagrams: Diagram[]): (string | null)[] {
+  const images = new Map(getImages(db, project.sourceIds).map((i) => [i.id, i]));
+  return diagrams.map((d) => {
+    const img = d.sourceImageId != null ? images.get(d.sourceImageId) : undefined;
+    if (!img) return null;
+    const source = getSource(db, img.sourceId);
+    const fig = /^(fig(?:ure)?\.?\s*\d+)/i.exec(img.caption ?? "")?.[1];
+    return [`Redrawn from ${source?.title || "the source"}`, fig].filter(Boolean).join(", ");
+  });
+}
+
+const stillsRenderer = async (deps: StudioDeps) => deps.renderDiagramStills ?? (await import("./render")).renderDiagramStills;
+const videoRenderer = async (deps: StudioDeps) => deps.renderDiagramVideo ?? (await import("./render")).renderDiagramVideo;
+const diagramPresets = (project: Project) => presetsFor(project.presets, "diagram");
+
+/**
+ * Checks every diagram at the first video size: its labels (from planning), whether it's too dense to read, and, in "full",
+ * a visual check against the original figure with up to 2 fix rounds. Saves the diagrams with what's left and returns their finished stills.
+ */
+export async function checkDiagrams(deps: StudioDeps, project: Project, review: "full" | "fit"): Promise<string[]> {
+  const { db } = deps;
+  let diagrams = getDiagrams(db, project.id);
+  const preset = diagramPresets(project)[0];
+  const size = { width: PRESETS[preset].width, height: PRESETS[preset].height };
+  const kit = getBrand(db).kit;
+  const renderStills = await stillsRenderer(deps);
+  const vision = getModel(db, project.modelId)?.caps.vision !== false;
+  const provider = trackedProvider(deps, project.id);
+  const images = getImages(db, project.sourceIds);
+  const staging = join(projectDir(deps, project.id), "staging-diagram-stills");
+  rmSync(staging, { recursive: true, force: true });
+  mkdirSync(staging, { recursive: true });
+  const problemsOf = async (ds: Diagram[], stills: string[]) => {
+    const found = new Map<number, string[]>(ds.map((d) => [d.n, [...d.issues]]));
+    for (const d of ds) if ((await layoutDiagram(d, size)).dense) found.get(d.n)!.push(TOO_DENSE);
+    if (review === "full" && vision) {
+      const figure = (d: Diagram) => images.find((i) => i.id === d.sourceImageId)?.path ?? null;
+      for (const p of await reviewDiagrams(provider, ds.map((d, i) => ({ d, still: stills[i], figure: figure(d) })), listRules(db), kit)) found.get(p.n)?.push(p.issue);
+    } else if (review === "full") found.get(ds[0].n)?.push(NO_VISION);
+    return new Map([...found].map(([n, list]) => [n, [...new Set(list)]]));
+  };
+  setProgress(db, project.id, "Checking the diagrams");
+  let stills = await renderStills({ diagrams, notes: figureNotes(db, project, diagrams), kit, preset, outDir: staging, motion: getBrand(db).settings.motion, ...resolvers(db) });
+  let problems = await problemsOf(diagrams, stills);
+  if (review === "full") {
+    for (let round = 0; round < MAX_FIX_ROUNDS; round++) {
+      const fix = diagrams.filter((d) => problems.get(d.n)!.some((p) => !reportOnly(p)));
+      if (!fix.length) break;
+      setProgress(db, project.id, `Fixing diagram${fix.length === 1 ? "" : "s"} ${fix.map((d) => d.n).join(", ")}`);
+      const ctx = scriptCtx(db, project);
+      diagrams = await Promise.all(diagrams.map((d) => (fix.includes(d) ? reviseDiagram(provider, ctx, d, images, problems.get(d.n)!.filter((p) => !reportOnly(p)), vision) : d)));
+      stills = await renderStills({ diagrams, notes: figureNotes(db, project, diagrams), kit, preset, outDir: staging, motion: getBrand(db).settings.motion, ...resolvers(db) });
+      setProgress(db, project.id, "Checking the diagrams");
+      problems = await problemsOf(diagrams, stills);
+    }
+  }
+  saveDiagrams(db, project.id, diagrams.map((d) => ({ ...d, issues: problems.get(d.n) ?? [] })));
+  return stills;
+}
+
+/**
+ * Renders the video at every diagram size, and the GIF of the first diagram at the first feed size (4:5 or 3:4), then swaps
+ * them and the diagrams' stills in for the old video (and any earlier slide animation). Nothing changes if a render fails.
+ */
+export async function makeDiagramVideo(deps: StudioDeps, project: Project, stills: string[]): Promise<void> {
+  const { db } = deps;
+  const diagrams = getDiagrams(db, project.id);
+  const presets = diagramPresets(project);
+  const gifAt = presets.find((p) => p === "carousel-4x5" || p === "carousel-3x4");
+  const render = await videoRenderer(deps);
+  const kit = getBrand(db).kit;
+  const staging = join(projectDir(deps, project.id), "staging-video");
+  rmSync(staging, { recursive: true, force: true });
+  mkdirSync(staging, { recursive: true });
+  try {
+    const made: { preset: (typeof presets)[number]; mp4: string; gif: string | null; gifNote: string | null }[] = [];
+    for (const [k, preset] of presets.entries()) {
+      let shown = -1;
+      const r = await render({
+        diagrams, notes: figureNotes(db, project, diagrams), kit, preset, outDir: staging, motion: getBrand(db).settings.motion, ...resolvers(db), gif: preset === gifAt,
+        onProgress: (share) => {
+          const pct = Math.floor(((k + share) / presets.length) * 100);
+          if (pct >= shown + 5) setProgress(db, project.id, `Making the video (${(shown = pct)}%)`);
+        },
+      });
+      made.push({ preset, ...r });
+    }
+    const dir = outDir(deps, project.id);
+    mkdirSync(dir, { recursive: true });
+    const move = (from: string) => {
+      const to = join(dir, basename(from));
+      renameSync(from, to);
+      return to;
+    };
+    const rows = [
+      ...made.flatMap((m) => [
+        { preset: m.preset, kind: "mp4", format: "diagram", path: move(m.mp4) },
+        ...(m.gif ? [{ preset: m.preset, kind: "gif", format: "diagram", path: move(m.gif), note: m.gifNote }] : []),
+      ]),
+      ...stills.map((p, i) => ({ preset: presets[0], kind: "diagram-still", format: "diagram", slideN: diagrams[i]?.n ?? i + 1, path: move(p) })),
+    ];
+    replaceOutputs(db, project.id, ["mp4", "gif", "diagram-still"], rows);
+    setProgress(db, project.id, null);
+  } finally {
+    rmSync(staging, { recursive: true, force: true });
+    rmSync(join(projectDir(deps, project.id), "staging-diagram-stills"), { recursive: true, force: true });
+  }
+}
 
 const pagesRenderer = async (deps: StudioDeps) => deps.renderInfographic ?? (await import("./render")).renderInfographic;
 

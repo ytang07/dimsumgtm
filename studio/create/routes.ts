@@ -8,8 +8,11 @@ import { applyExtracted, extractRules } from "../style/rules";
 import { listRules, type Rule } from "../style/store";
 import { FORMATS, type Format, type PresetId, type Project, type ProjectState, type Slide } from "../types";
 import { PRESETS } from "./presets";
-import { addCheckin, checkFormats, createProject, getOutputFiles, getOutputs, getProject, getSlides, listProjects, ProjectInputError, saveSlides, saveInfographic, setChosenAngle, setProgress, setDiagramNote, setFormats, getInfographic, getDiagrams, setPresets, setState, type Output } from "./projects";
-import { makeInfographic } from "./formats";
+import { addCheckin, checkFormats, createProject, getOutputFiles, getOutputs, getProject, getSlides, listProjects, ProjectInputError, saveSlides, saveDiagrams, saveInfographic, setChosenAngle, setProgress, setDiagramNote, setFormats, getInfographic, getDiagrams, setPresets, setState, type Output } from "./projects";
+import { getModel } from "../../server/providers/registry";
+import { getImages } from "../library/store";
+import { reviseDiagram } from "./diagrams";
+import { checkDiagrams, makeDiagramVideo, makeInfographic } from "./formats";
 import { reviseInfographic } from "./infographic";
 import { BusyError, exclusive, isBusy, redoSlide, runStage, schedulePreviews, scriptCtx, trackedProvider, type Stage, type StageOpts } from "./runner";
 import { carryKept, reviseSlides, SlidesInput, toSlides, withCredits } from "./script";
@@ -319,6 +322,56 @@ export async function projectRoutes(app: FastifyInstance, deps: StudioDeps) {
     holder.claims[claim as number] = { ...c, status: "kept", keptAt: now() };
     saveInfographic(db, project.id, info);
     return { infographic: info };
+  });
+
+  // Check-in 3: rewrite one diagram from Yujian's comment, then make the video again in the background.
+  app.post<{ Params: { id: string; n: string }; Body: { comment?: unknown } }>("/api/studio/projects/:id/diagrams/:n/redo", async (req, reply) => {
+    const project = idle(Number(req.params.id), reply, ["review"], "Diagrams can only be redone at check-in 3.");
+    if (!project) return;
+    const n = Number(req.params.n);
+    const diagrams = getDiagrams(db, project.id);
+    const d = diagrams.find((x) => x.n === n);
+    if (!d) return reply.code(404).send({ error: "Not found" });
+    const comment = typeof req.body?.comment === "string" ? req.body.comment.trim() : "";
+    if (!comment) return reply.code(400).send({ error: "Say what to change on this diagram." });
+    addCheckin(db, project.id, 3, comment);
+    let savedRules: Rule[] = [];
+    try {
+      await exclusive(project.id, async () => {
+        const provider = trackedProvider(deps, project.id);
+        const extracted = await extractRules(provider, comment, listRules(db), `Check-in 3 for "${project.title}": diagram ${n}, "${d.title}".`);
+        savedRules = applyExtracted(db, extracted, { projectId: project.id, checkin: 3 });
+        const vision = getModel(db, project.modelId)?.caps.vision !== false;
+        const next = await reviseDiagram(provider, scriptCtx(db, project), d, getImages(db, project.sourceIds), [extracted.pieceOnly.trim() || comment], vision);
+        saveDiagrams(db, project.id, diagrams.map((x) => (x.n === n ? next : x)));
+      });
+    } catch (err) {
+      if (err instanceof BusyError) return reply.code(409).send({ error: BUSY });
+      return reply.code(502).send({ error: (err as Error).message, savedRules });
+    }
+    // Measuring and rendering take a while; check-in 3 follows the progress.
+    void exclusive(project.id, async () => {
+      try {
+        const fresh = getProject(db, project.id)!;
+        await makeDiagramVideo(deps, fresh, await checkDiagrams(deps, fresh, "fit"));
+      } catch (err) {
+        setProgress(db, project.id, `Video failed: ${(err as Error).message || String(err)}`);
+      }
+    }).catch(() => {});
+    return { diagrams: getDiagrams(db, project.id), savedRules, busy: true };
+  });
+
+  // Keep anyway, for a flagged step caption.
+  app.post<{ Params: { id: string; n: string; i: string } }>("/api/studio/projects/:id/diagrams/:n/steps/:i/keep", async (req, reply) => {
+    const project = idle(Number(req.params.id), reply, ["review"], "Claims can only be kept at check-in 3.");
+    if (!project) return;
+    const diagrams = getDiagrams(db, project.id);
+    const d = diagrams.find((x) => x.n === Number(req.params.n));
+    const step = d?.steps[Number(req.params.i)];
+    if (!d || !step) return reply.code(404).send({ error: "Not found" });
+    step.claim = { ...step.claim, status: "kept", keptAt: now() };
+    saveDiagrams(db, project.id, diagrams);
+    return { diagrams };
   });
 
   app.post<{ Params: { id: string } }>("/api/studio/projects/:id/branch", async (req, reply) => {

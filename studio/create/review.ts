@@ -3,7 +3,8 @@ import sharp from "sharp";
 import { z } from "zod";
 import type { ModelProvider, Part } from "../../server/providers/types";
 import type { BrandKit, Rule } from "../style/store";
-import type { Infographic, PresetId, Slide } from "../types";
+import type { Diagram, Infographic, PresetId, Slide } from "../types";
+import { NO_FIGURE_VISION } from "./diagrams";
 import type { FitReport } from "./render";
 import { callTool, rulesText, zodProblem } from "./tool";
 
@@ -19,7 +20,7 @@ export const TAKE_SHARE = 0.6;
 // Only reported too: the slides still go to check-in 3 with their text-fit checks.
 const SKIPPED = "Visual check skipped: ";
 export const NO_VISION = `${SKIPPED}this model can't see images`;
-export const reportOnly = (issue: string) => issue === NO_LOGO || issue === NO_HEADSHOT || issue.startsWith(SKIPPED);
+export const reportOnly = (issue: string) => issue === NO_LOGO || issue === NO_HEADSHOT || issue === NO_FIGURE_VISION || issue.startsWith(SKIPPED);
 const skipped = (err: unknown): string => {
   const why = ((err as Error)?.message || String(err)).split("\n")[0].trim();
   return SKIPPED + (why.length > 120 ? `${why.slice(0, 117)}…` : why || "the model gave no answer");
@@ -159,5 +160,59 @@ export async function reviewInfographic(provider: ModelProvider, info: Infograph
     return [...fixed, ...seen.filter((x) => !fixed.includes(x))];
   } catch (err) {
     return [...fixed, skipped(err)];
+  }
+}
+
+// Diagrams: their final frames (and, for a redraw, the original figure) checked by a vision model.
+export const TOO_DENSE = "Diagram too dense";
+
+const DIAGRAM_TOOL = {
+  name: "review_diagrams",
+  description: "List the problems you see in the finished diagrams. An empty list means they're fine.",
+  parameters: {
+    type: "object",
+    properties: {
+      problems: {
+        type: "array",
+        items: { type: "object", properties: { n: { type: "number", description: "The diagram number." }, issue: { type: "string", description: "One problem, in a short sentence." } }, required: ["n", "issue"] },
+      },
+    },
+    required: ["problems"],
+  },
+};
+const DiagramReviewArgs = z.object({ problems: z.array(z.object({ n: z.number().int(), issue: z.string().trim().min(1) })).default([]) });
+
+export async function reviewDiagrams(
+  provider: ModelProvider,
+  diagrams: { d: Diagram; still: string; figure: string | null }[],
+  rules: Rule[],
+  kit: BrandKit,
+): Promise<Problem[]> {
+  const parts: Part[] = [];
+  for (const x of diagrams) {
+    parts.push({ type: "text", text: `Diagram ${x.d.n}, finished:` }, await downscaled(x.still));
+    if (x.figure) parts.push({ type: "text", text: `Diagram ${x.d.n} redraws this original figure:` }, await downscaled(x.figure));
+  }
+  const spec = diagrams.map(({ d }) => ({ n: d.n, title: d.title, boxes: d.nodes.map((n) => n.label), arrows: d.edges.map((e) => `${d.nodes.find((n) => n.id === e.from)?.label} → ${d.nodes.find((n) => n.id === e.to)?.label}`) }));
+  const known = new Set(diagrams.map((x) => x.d.n));
+  try {
+    return await callTool(provider, {
+      system: [
+        "You check the diagrams of Yujian's short video before he sees them. Each is shown finished; a redraw is shown with the original figure it redraws.",
+        "For a redraw, list boxes the original has that the redraw misses, boxes the redraw has that the original doesn't, and arrows that point the wrong way or connect the wrong boxes.",
+        "For every diagram, list labels that are hard to read, crowded or overlapping parts, and colors outside the brand.",
+      ].join("\n"),
+      user: [`Yujian's style rules:\n${rulesText(rules)}`, "", `Brand colors: ${Object.entries(kit.colors).map(([r, hex]) => `${r} ${hex}`).join(", ")}`, "", `Diagrams:\n${JSON.stringify(spec, null, 1)}`].join("\n"),
+      parts,
+      tool: DIAGRAM_TOOL,
+      maxTokens: 2000,
+      failure: "Couldn't get a usable diagram review from the model",
+      parse: (args) => {
+        const r = DiagramReviewArgs.safeParse(args ?? {});
+        return r.success ? { ok: true, value: r.data.problems.filter((p) => known.has(p.n)) } : { ok: false, error: zodProblem(r.error) };
+      },
+    });
+  } catch (err) {
+    return [...known].slice(0, 1).map((n) => ({ n, issue: skipped(err) }));
   }
 }

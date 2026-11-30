@@ -266,3 +266,131 @@ describe("planning the diagrams", () => {
     expect(p.infographic).toBeNull();
   });
 });
+
+describe("making the diagram video", () => {
+  const steps = (ids: number[]) => [
+    { nodeIds: ["e"], edgeIds: [], caption: "Evals ran in a loop.", passageIds: ids },
+    { nodeIds: ["r"], edgeIds: [0], caption: "Errors fell across runs.", passageIds: ids },
+  ];
+  const diagram = (title: string, label = "Errors") => (req: any) => [
+    call("write_diagram", { title, nodes: [{ id: "e", label: "Evals", kind: "process", passageIds: passageIdsIn(req) }, { id: "r", label, kind: "output", passageIds: passageIdsIn(req) }], edges: [{ from: "e", to: "r" }], steps: steps(passageIdsIn(req)) }),
+  ];
+  async function made(queues: Record<string, any[]>, presets: string[] = ["carousel-4x5", "carousel-3x4", "shorts-9x16"]) {
+    const t = await setup(
+      { plan_diagrams: [[call("plan_diagrams", { diagrams: [{ title: "The eval loop", focus: "how evals run" }] })]], write_diagram: [diagram("The eval loop")], ...queues },
+      { presets: presets as any, formats: { carousel: true, infographic: false, diagram: true } },
+    );
+    delete t.deps.derive;
+    delete t.deps.produce;
+    const videos: { preset: string; gif: boolean; titles: string[] }[] = [];
+    const fail = { message: "" };
+    t.deps.renderDiagramVideo = async (input) => {
+      videos.push({ preset: input.preset, gif: input.gif, titles: input.diagrams.map((d) => d.title) });
+      if (fail.message) throw new Error(fail.message);
+      mkdirSync(input.outDir, { recursive: true });
+      const mp4 = join(input.outDir, `${input.preset}.mp4`);
+      writeFileSync(mp4, `mp4 ${videos.length}`);
+      const gif = input.gif ? join(input.outDir, `${input.preset}.gif`) : null;
+      if (gif) writeFileSync(gif, "GIF89a");
+      input.onProgress?.(1);
+      return { mp4, gif, gifNote: null, frames: 100 };
+    };
+    t.deps.renderDiagramStills = async (input) => {
+      mkdirSync(input.outDir, { recursive: true });
+      return input.diagrams.map((d) => {
+        const p = join(input.outDir, `${input.preset}-diagram-${d.n}.png`);
+        writeFileSync(p, PNG);
+        return p;
+      });
+    };
+    return { ...t, videos, fail };
+  }
+  const files = (p: any) => p.outputs.filter((o: any) => ["mp4", "gif", "diagram-still"].includes(o.kind)).map((o: any) => [o.preset, o.kind, o.format, o.slideN]);
+
+  it("renders the video at each diagram size, a GIF at the first feed size, and a still per diagram", async () => {
+    const t = await made({});
+    t.db.prepare("insert into studio_outputs (project_id, preset, kind, format, path, created_at) values (?, 'carousel-4x5', 'mp4', 'slides', '/old-slides.mp4', 1)").run(t.id);
+    await t.approve();
+    const p = await t.get();
+    expect([p.state, p.error]).toEqual(["review", null]);
+    expect(t.videos).toEqual([
+      { preset: "carousel-4x5", gif: true, titles: ["The eval loop"] },
+      { preset: "carousel-3x4", gif: false, titles: ["The eval loop"] },
+      { preset: "shorts-9x16", gif: false, titles: ["The eval loop"] },
+    ]);
+    expect(files(p)).toEqual([
+      ["carousel-3x4", "mp4", "diagram", null],
+      ["carousel-4x5", "diagram-still", "diagram", 1],
+      ["carousel-4x5", "gif", "diagram", null],
+      ["carousel-4x5", "mp4", "diagram", null],
+      ["shorts-9x16", "mp4", "diagram", null],
+    ]);
+    const mp4 = p.outputs.find((o: any) => o.kind === "mp4" && o.preset === "shorts-9x16");
+    const res = await t.app.inject({ url: `/api/studio/projects/${t.id}/outputs/${mp4.id}`, headers: { range: "bytes=0-2" } });
+    expect([res.statusCode, res.headers["content-type"], res.body]).toEqual([206, "video/mp4", "mp4"]);
+    expect(p.diagrams[0].issues).toEqual([]);
+  });
+
+  it("makes the GIF only at the feed size, never at 9:16", async () => {
+    const t = await made({}, ["carousel-4x5", "shorts-9x16"]);
+    await t.approve();
+    expect(t.videos.map((v) => [v.preset, v.gif])).toEqual([["carousel-4x5", true], ["shorts-9x16", false]]);
+  });
+
+  it("fixes what the visual check finds with one revision", async () => {
+    const t = await made({
+      review_diagrams: [[call("review_diagrams", { problems: [{ n: 1, issue: "The arrow points the wrong way." }] })], [call("review_diagrams", { problems: [] })]],
+      write_diagram: [diagram("The eval loop"), diagram("The eval loop, fixed")],
+    });
+    await t.approve();
+    const p = await t.get();
+    expect(reqsFor(t.provider, "write_diagram")).toHaveLength(2);
+    expect(textOf(reqsFor(t.provider, "write_diagram")[1])).toContain("The arrow points the wrong way.");
+    expect(p.diagrams[0]).toMatchObject({ title: "The eval loop, fixed", issues: [] });
+    expect(t.videos[0].titles).toEqual(["The eval loop, fixed"]);
+  });
+
+  it("shows a redrawn box that still isn't in the sources after two fix rounds", async () => {
+    const t = await made({ write_diagram: [diagram("The eval loop", "Planner module")] });
+    await t.approve();
+    const p = await t.get();
+    expect(reqsFor(t.provider, "write_diagram")).toHaveLength(3);
+    expect(p.diagrams[0].issues).toEqual(["Not in the figure or text: Planner module"]);
+    expect(p.state).toBe("review");
+  });
+
+  it("redoes one diagram from a comment, then makes the video again in the background", async () => {
+    const t = await made({
+      write_diagram: [diagram("The eval loop"), diagram("Evals, simpler")],
+      extract_rules: [[call("extract_rules", { pieceOnly: "Simpler.", always: [], settings: {} })]],
+    });
+    await t.approve();
+    const res = await t.post("/diagrams/1/redo", { comment: "Simpler." });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toMatchObject({ busy: true, diagrams: [{ title: "Evals, simpler" }] });
+    await whenIdle(t.id);
+    const p = await t.get();
+    expect(p).toMatchObject({ state: "review", progress: null, busy: false });
+    expect(t.videos.at(-1)!.titles).toEqual(["Evals, simpler"]);
+    const mp4 = p.outputs.find((o: any) => o.kind === "mp4" && o.preset === "carousel-4x5");
+    expect((await t.app.inject({ url: `/api/studio/projects/${t.id}/outputs/${mp4.id}` })).body).toBe("mp4 4");
+    expect((await t.post("/diagrams/9/redo", { comment: "x" })).statusCode).toBe(404);
+  });
+
+  it("a video that fails after a redo says so and keeps the diagrams", async () => {
+    const t = await made({ extract_rules: [[call("extract_rules", { pieceOnly: "Simpler.", always: [], settings: {} })]] });
+    await t.approve();
+    t.fail.message = "Chrome crashed";
+    await t.post("/diagrams/1/redo", { comment: "Simpler." });
+    await whenIdle(t.id);
+    expect(await t.get()).toMatchObject({ state: "review", progress: "Video failed: Chrome crashed" });
+  });
+
+  it("Keep anyway on a step caption", async () => {
+    const t = await made({});
+    await t.approve();
+    expect((await t.post("/diagrams/1/steps/0/keep")).statusCode).toBe(200);
+    expect((await t.get()).diagrams[0].steps[0].claim.status).toBe("kept");
+    expect((await t.post("/diagrams/1/steps/5/keep")).statusCode).toBe(404);
+  });
+});
