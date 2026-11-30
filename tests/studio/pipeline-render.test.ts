@@ -60,8 +60,8 @@ beforeAll(async () => {
   PNG = await sharp({ create: { width: 1080, height: 1350, channels: 3, background: "#ffffff" } }).png().toBuffer();
 });
 
-const NO_FIT: FitReport = { overflow: [], shrunk: [], figureTooSmall: false };
-type FitFn = (input: RenderInput, n: number, finalCall: number) => FitReport;
+const NO_FIT: FitReport = { overflow: [], shrunk: [], figureTooSmall: false, contentShare: null };
+type FitFn = (input: RenderInput, n: number, finalCall: number) => Omit<FitReport, "contentShare"> & { contentShare?: number | null };
 
 // Previews (scale 0.4) always succeed; final renders use `fit` and may throw `fail.message`.
 function stubRender(fit: FitFn = () => NO_FIT) {
@@ -75,7 +75,7 @@ function stubRender(fit: FitFn = () => NO_FIT) {
     return input.slides.map((s) => {
       const path = join(input.outDir, `${input.preset}-${s.n}.png`);
       writeFileSync(path, PNG);
-      return { n: s.n, path, fit: final ? fit(input, s.n, calls.length) : NO_FIT };
+      return { n: s.n, path, fit: final ? { ...NO_FIT, ...fit(input, s.n, calls.length) } : NO_FIT };
     });
   };
   return { render, calls, fail };
@@ -510,7 +510,7 @@ describe("reviewSlides", () => {
     const pngs = slides.map((s) => {
       const path = join(dir, `${s.n}.png`);
       writeFileSync(path, PNG);
-      return { n: s.n, path, fit: s.n === 3 ? { overflow: ["heading", "body"], shrunk: [], figureTooSmall: true } : NO_FIT };
+      return { n: s.n, path, fit: s.n === 3 ? { overflow: ["heading", "body"], shrunk: [], figureTooSmall: true, contentShare: null } : NO_FIT };
     });
     const problems = await reviewSlides(provider, slides, pngs, [{ id: 1, text: "No emoji.", status: "active", replacedBy: null, projectId: null, checkin: null, createdAt: 0 }], DEFAULT_KIT);
     expect(problems).toEqual([
@@ -526,6 +526,42 @@ describe("reviewSlides", () => {
     expect(images).toHaveLength(4);
     const meta = await sharp(Buffer.from((images[0] as any).base64, "base64")).metadata();
     expect(meta.width).toBe(540);
+  });
+});
+
+describe("the take rule on comparisons", () => {
+  const compare = (ids: number[], take: string | null) => {
+    const s = raw(ids);
+    s[2] = { layout: "comparison", slots: { heading: "Two runs", left: { label: "Before", text: "31% errors" }, right: { label: "After", text: "12,000 runs" } }, claims: [{ text: "Errors fell 31% across 12,000 runs", kind: "comparison", passageIds: ids }], ...(take ? { take } : {}) } as any;
+    return s;
+  };
+  it("asks for a take when a comparison leaves room at any size, and the fix adds one", async () => {
+    const t = await setup(
+      {
+        write_script: [(req) => [call("write_script", { slides: compare(passageIdsIn(req), null) })]],
+        revise_slides: [(req) => [call("revise_slides", { slides: withN(compare(passageIdsIn(req), "Scale is what made the loop pay off.") as any) })]],
+      },
+      {
+        presets: ["carousel-4x5", "carousel-3x4"],
+        fit: (input, n) => (n === 3 ? { ...NO_FIT, contentShare: input.preset === "carousel-3x4" && !input.slides.find((s) => s.n === 3)?.take ? 0.4 : 0.7 } : NO_FIT),
+      },
+    );
+    await t.approve();
+    const p = await t.get();
+    const revision = reqsFor(t.provider, "revise_slides");
+    expect(revision).toHaveLength(1);
+    expect(textOf(revision[0])).toContain("Comparison leaves room: add My take");
+    expect(p.slides[2].take).toBe("Scale is what made the loop pay off.");
+    expect(p.slides[2].issues).toEqual([]);
+  });
+
+  it("leaves a comparison that fills the card alone", async () => {
+    const t = await setup(
+      { write_script: [(req) => [call("write_script", { slides: compare(passageIdsIn(req), null) })]] },
+      { fit: (_i, n) => (n === 3 ? { ...NO_FIT, contentShare: 0.75 } : NO_FIT) },
+    );
+    await t.approve();
+    expect(reqsFor(t.provider, "revise_slides")).toHaveLength(0);
   });
 });
 

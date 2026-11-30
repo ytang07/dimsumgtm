@@ -1,3 +1,4 @@
+import { useContentBox } from "../fit";
 import { Reveal } from "../motion";
 import { Text } from "../Text";
 import { body, column, headline, label } from "../styles";
@@ -13,8 +14,9 @@ function Side({ name, side, s, mark, i }: { name: "left" | "right"; side: { labe
 }
 
 export function Comparison({ slots, s }: LayoutProps) {
+  const content = useContentBox();
   return (
-    <div style={{ ...column(48 * s), flex: 1 }}>
+    <div ref={content} style={{ ...column(48 * s), flex: 1 }}>
       <Reveal i={0} style={{ flex: "0 1 auto" }}><Text name="heading" role="headline" text={String(slots.heading)} style={{ ...headline, flex: "0 1 auto" }} /></Reveal>
       <div style={{ display: "flex", gap: 48 * s, flex: "1 1 0", minHeight: 0 }}>
         <Side name="left" side={slots.left} s={s} mark="var(--primary)" i={1} />

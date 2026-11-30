@@ -61,9 +61,32 @@ describe("renderSlides", () => {
       slides: [point("Most of the gain came from better training data, not a bigger model.", "This is the part people keep missing."), { ...point("word ".repeat(400)), n: 3 }],
       preset: "carousel-4x5",
     });
-    expect(ok.fit).toEqual({ overflow: [], shrunk: [], figureTooSmall: false });
+    expect(ok.fit).toEqual({ overflow: [], shrunk: [], figureTooSmall: false, contentShare: null });
     expect(bad.fit.overflow).toContain("body");
     expect(bad.fit.shrunk).toContain("body");
+  }, 180_000);
+
+  it("measures how much of the slide a comparison fills", async () => {
+    const short = slide(3, "comparison", { heading: "Split verdict.", left: { label: "FEVER", text: "ReAct 60.9" }, right: { label: "HotPotQA", text: "CoT 29.4" } });
+    const long = slide(4, "comparison", {
+      heading: "Where each method wins, and why the gap matters for anyone building agents today",
+      left: { label: "FEVER", text: "ReAct reaches 60.9 accuracy because each claim is checked against retrieved evidence before the model answers. ".repeat(3) },
+      right: { label: "HotPotQA", text: "Chain-of-thought edges ahead at 29.4 because multi-hop questions reward long internal reasoning over lookups. ".repeat(3) },
+    });
+    const [a, b] = await renderSlides({ ...base, slides: [short, long], preset: "carousel-4x5", scale: 0.4 });
+    expect(a.fit.contentShare).toBeLessThan(0.6);
+    expect(b.fit.contentShare).toBeGreaterThanOrEqual(0.6);
+    const [c] = await renderSlides({ ...base, slides: [cover], preset: "carousel-4x5", scale: 0.4 });
+    expect(c.fit.contentShare).toBeNull();
+  }, 180_000);
+
+  it("renders a 2×2 grid without overflow at 4:5 and 3:4", async () => {
+    const cells = ["Reason", "Act", "Observe", "Repeat"].map((label) => ({ label, text: `${label} is one step of the loop the agent runs on every turn.` }));
+    const g = slide(5, "grid", { heading: "The ReAct loop in four parts", cells });
+    for (const preset of ["carousel-4x5", "carousel-3x4"] as const) {
+      const [r] = await renderSlides({ ...base, slides: [g], preset, scale: 0.4 });
+      expect(r.fit.overflow).toEqual([]);
+    }
   }, 180_000);
 
   it("renders previews at 0.4 scale", async () => {

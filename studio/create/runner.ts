@@ -141,7 +141,7 @@ export function schedulePreviews(deps: StudioDeps, projectId: number): void {
 }
 
 const MAX_FIX_ROUNDS = 2;
-const NO_FIT: FitReport = { overflow: [], shrunk: [], figureTooSmall: false };
+const NO_FIT: FitReport = { overflow: [], shrunk: [], figureTooSmall: false, contentShare: null };
 const projectDir = (deps: StudioDeps, projectId: number) => join(studioPaths(deps.config.studioDir).projects, String(projectId));
 const outDir = (deps: StudioDeps, projectId: number) => join(projectDir(deps, projectId), "out");
 const renderer = async (deps: StudioDeps) => deps.render ?? (await import("./render")).renderSlides;

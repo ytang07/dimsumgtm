@@ -30,6 +30,21 @@ function SlotInput({ field, value, onChange, disabled }: { field: SlotField; val
       </fieldset>
     );
   }
+  if (field.cells) {
+    const cells = Array.isArray(value) ? (value as { label: string; text: string }[]) : [];
+    const setCell = (i: number, patch: Partial<{ label: string; text: string }>) => onChange(cells.map((c, j) => (j === i ? { ...c, ...patch } : c)));
+    return (
+      <fieldset className="slot-grid" disabled={disabled}>
+        <legend>Cells (2×2)</legend>
+        {cells.map((c, i) => (
+          <div key={i} className="slot-pair">
+            <input aria-label={`${field.label} ${i + 1} label`} placeholder="Label" value={c?.label ?? ""} onChange={(e) => setCell(i, { label: e.target.value })} />
+            <textarea rows={2} aria-label={`${field.label} ${i + 1} text`} value={c?.text ?? ""} onChange={(e) => setCell(i, { text: e.target.value })} />
+          </div>
+        ))}
+      </fieldset>
+    );
+  }
   if (field.pair) {
     const v = (value && typeof value === "object" ? value : { label: "", text: "" }) as { label: string; text: string };
     return (

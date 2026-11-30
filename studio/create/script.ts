@@ -128,6 +128,8 @@ function scriptSystem(ctx: ScriptCtx, intro: string): string {
     "Every number on a slide must appear in a passage its claims cite. A comparison cites a passage for each side. A quote is copied word for word from its passage.",
     "A figure is an image id from the [I<id>] markers.",
     "Takes: `take` is Yujian's own opinion (a hook, framing or the \"so what\"), shown as his opinion and never traced. It is optional. Only write one when the angle calls for it, and don't invent one to fill a slot. Keep facts out of takes.",
+    "Points: a one-column list has exactly 3 points. Four points go in a grid (2×2). Two points are never enough: make them a comparison.",
+    "A comparison of two things whose sides are short gets a take underneath: what the two mean together, in Yujian's voice. A comparison whose sides fill the card needs none.",
     "Yujian's style rules:",
     rulesText(ctx.rules),
   ].join("\n");

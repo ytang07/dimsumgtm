@@ -4,7 +4,7 @@ export interface Source { id: number; kind: SourceKind; origin: string; title: s
 export interface Passage { id: number; sourceId: number; n: number; section: string | null; text: string }
 export interface SourceImage { id: number; sourceId: number; n: number; path: string; width: number; height: number; caption: string | null; description: string | null; slideWorthy: boolean }
 export interface ReadResult { kind: SourceKind; origin: string; title: string; authors: string[]; publishedAt: number | null; paragraphs: { section: string | null; text: string }[]; images: { bytes: Buffer; caption: string | null }[] } // images already PNG
-export type LayoutId = "cover" | "point" | "list" | "stat" | "quote" | "figure" | "comparison" | "closing";
+export type LayoutId = "cover" | "point" | "list" | "grid" | "stat" | "quote" | "figure" | "comparison" | "closing";
 export interface Claim { text: string; kind: "fact" | "comparison" | "quote"; passageIds: number[]; status: "traced" | "flagged" | "kept"; reason: string | null; keptAt: number | null }
 export interface Slide { n: number; layout: LayoutId; slots: Record<string, unknown>; figureImageId: number | null; take: string | null; claims: Claim[]; issues: string[]; changedInReview: boolean }
 export type ProjectState = "reading" | "angles" | "scripting" | "script" | "rendering" | "carousel" | "deriving" | "producing" | "review" | "done" | "failed";

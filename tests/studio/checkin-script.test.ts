@@ -41,7 +41,7 @@ function stubRender(fail?: string) {
     return input.slides.map((s) => {
       const path = join(input.outDir, `${input.preset}-${s.n}.png`);
       writeFileSync(path, `png ${s.n}`);
-      return { n: s.n, path, fit: { overflow: [], shrunk: [], figureTooSmall: false } };
+      return { n: s.n, path, fit: { overflow: [], shrunk: [], figureTooSmall: false, contentShare: null } };
     });
   };
   return { render, calls };

@@ -12,7 +12,13 @@ describe("layouts", () => {
 
   it("validates slots", () => {
     expect(LAYOUTS.list.slots.safeParse({ heading: "x", items: ["a"] }).success).toBe(false);
-    expect(LAYOUTS.list.slots.safeParse({ heading: "x", items: ["a", "b"] }).success).toBe(true);
+    expect(LAYOUTS.list.slots.safeParse({ heading: "x", items: ["a", "b"] }).success).toBe(false);
+    expect(LAYOUTS.list.slots.safeParse({ heading: "x", items: ["a", "b", "c"] }).success).toBe(true);
+    expect(LAYOUTS.list.slots.safeParse({ heading: "x", items: ["a", "b", "c", "d"] }).success).toBe(false);
+    const cell = { label: "L", text: "t" };
+    expect(LAYOUTS.grid.slots.safeParse({ heading: "x", cells: [cell, cell, cell, cell] }).success).toBe(true);
+    expect(LAYOUTS.grid.slots.safeParse({ heading: "x", cells: [cell, cell, cell] }).success).toBe(false);
+    expect(LAYOUTS.grid.factual).toBe(true);
     expect(LAYOUTS.comparison.slots.safeParse({ heading: "x", left: { label: "A", text: "a" }, right: { label: "B" } }).success).toBe(false);
     expect(LAYOUTS.figure.slots.safeParse({ caption: "c" }).success).toBe(true);
   });

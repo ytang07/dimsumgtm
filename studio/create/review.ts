@@ -12,6 +12,9 @@ export type Problem = { n: number; issue: string };
 // Only reported: no revision can upload a logo.
 export const NO_LOGO = "No logo uploaded";
 export const CHECK_SOURCE = "Changed in review; check the source";
+// Yujian's rule: a comparison that fills less than 60% of the card gets a "My take" underneath.
+export const TAKE_NEEDED = "Comparison leaves room: add My take";
+export const TAKE_SHARE = 0.6;
 // Only reported too: the slides still go to check-in 3 with their text-fit checks.
 const SKIPPED = "Visual check skipped: ";
 export const NO_VISION = `${SKIPPED}this model can't see images`;
@@ -32,6 +35,10 @@ export function deterministicIssues(slides: Slide[], pngs: { n: number; fit: Fit
   const out: Problem[] = [];
   if (kit.placement.logo !== "none" && kit.logoAssetId == null && pngs.some((p) => p.n === 1) && slides.some((s) => s.n === 1)) out.push({ n: 1, issue: NO_LOGO });
   for (const p of pngs) out.push(...fitIssues(p.fit).map((issue) => ({ n: p.n, issue })));
+  for (const p of pngs) {
+    const slide = slides.find((s) => s.n === p.n);
+    if (slide?.layout === "comparison" && !slide.take && p.fit.contentShare != null && p.fit.contentShare < TAKE_SHARE) out.push({ n: p.n, issue: TAKE_NEEDED });
+  }
   return out;
 }
 

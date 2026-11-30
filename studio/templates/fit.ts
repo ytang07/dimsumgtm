@@ -1,7 +1,8 @@
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type RefCallback } from "react";
 import { continueRender, delayRender } from "remotion";
 
-export type FitReport = { overflow: string[]; shrunk: string[]; figureTooSmall: boolean };
+// contentShare: how much of the slide's content area a measured layout's content fills at its natural height (null when the layout doesn't measure it).
+export type FitReport = { overflow: string[]; shrunk: string[]; figureTooSmall: boolean; contentShare: number | null };
 export type Role = "headline" | "body";
 
 // px at width 1080: [max, min]
@@ -15,6 +16,7 @@ interface Fit {
   slot(name: string, role: Role): { ref: RefCallback<HTMLElement>; style: CSSProperties };
   figure: RefCallback<HTMLImageElement>;
   figureLoaded(): void;
+  content: RefCallback<HTMLElement>;
 }
 const FitContext = createContext<Fit | null>(null);
 export const FitProvider = FitContext.Provider;
@@ -25,6 +27,26 @@ export function useSlot(name: string, role: Role) {
   return fit.slot(name, role);
 }
 export const useFigure = () => useContext(FitContext)!;
+/** Put on a layout's content wrapper to have its fill share reported (comparison, infographic points). */
+export const useContentBox = () => useContext(FitContext)!.content;
+
+// The box's height if nothing in it stretched: flex children of column boxes take their content height. Styles are restored afterwards.
+function naturalShare(box: HTMLElement): number | null {
+  const area = box.parentElement?.clientHeight ?? 0;
+  if (!area) return null;
+  const els = [box, ...box.querySelectorAll<HTMLElement>("*")];
+  const saved = els.map((el) => el.style.cssText);
+  for (const el of els) {
+    const parent = el.parentElement;
+    if (parent && getComputedStyle(parent).flexDirection === "column") {
+      el.style.flexGrow = "0";
+      el.style.flexBasis = "auto";
+    }
+  }
+  const natural = box.offsetHeight;
+  els.forEach((el, i) => (el.style.cssText = saved[i]));
+  return Math.min(1, natural / area);
+}
 
 // A slot is the bounded box; its first child is the text at natural height.
 function overflows(box: HTMLElement): boolean {
@@ -49,6 +71,7 @@ export function useFit(opts: { scale: number; slideHeight: number; ready: boolea
   const [handle] = useState(() => delayRender("Fitting slide text"));
   const entries = useRef(new Map<string, Entry>());
   const figureEl = useRef<HTMLImageElement | null>(null);
+  const contentEl = useRef<HTMLElement | null>(null);
   const [figureLoaded, setFigureLoaded] = useState(opts.figure !== "loading");
   const [sizes, setSizes] = useState<Record<string, number>>({});
   const [settled, setSettled] = useState(false);
@@ -87,6 +110,7 @@ export function useFit(opts: { scale: number; slideHeight: number; ready: boolea
       overflow: live.filter(([, e]) => overflows(e.el)).map(([n]) => n),
       shrunk: live.filter(([n, e]) => next[n] < range(e.role)[0]).map(([n]) => n),
       figureTooSmall: opts.figure === "missing" || (!!img && (drawnHeight(img) < MIN_FIGURE_SHARE * slideHeight || img.naturalWidth < MIN_FIGURE_WIDTH)),
+      contentShare: contentEl.current ? naturalShare(contentEl.current) : null,
     };
     setSizes(next);
     setSettled(true);
@@ -101,5 +125,6 @@ export function useFit(opts: { scale: number; slideHeight: number; ready: boolea
     slot,
     figure: useCallback((el: HTMLImageElement | null) => void (figureEl.current = el), []),
     figureLoaded: () => setFigureLoaded(true),
+    content: useCallback((el: HTMLElement | null) => void (contentEl.current = el), []),
   };
 }

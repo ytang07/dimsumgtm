@@ -8,6 +8,7 @@ import { Closing } from "./layouts/Closing";
 import { Comparison } from "./layouts/Comparison";
 import { Cover } from "./layouts/Cover";
 import { Figure } from "./layouts/Figure";
+import { Grid } from "./layouts/Grid";
 import { List } from "./layouts/List";
 import { Point } from "./layouts/Point";
 import { Quote } from "./layouts/Quote";
@@ -27,7 +28,7 @@ export type SlideProps = {
   isLast: boolean;
 };
 
-const LAYOUT_VIEWS: Record<SlideData["layout"], ComponentType<LayoutProps>> = { cover: Cover, point: Point, list: List, stat: Stat, quote: Quote, figure: Figure, comparison: Comparison, closing: Closing };
+const LAYOUT_VIEWS: Record<SlideData["layout"], ComponentType<LayoutProps>> = { cover: Cover, point: Point, list: List, grid: Grid, stat: Stat, quote: Quote, figure: Figure, comparison: Comparison, closing: Closing };
 
 // Cover and closing sit on the primary color; content slides on the surface color.
 const tone = (inverted: boolean): CSSProperties =>

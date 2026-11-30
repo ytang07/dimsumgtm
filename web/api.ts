@@ -277,7 +277,7 @@ export const PRESET_FORMATS: Record<PresetId, Format[]> = {
   landscape: ["carousel"],
 };
 export const PRESET_IDS = Object.keys(PRESET_LABELS) as PresetId[];
-export type LayoutId = "cover" | "point" | "list" | "stat" | "quote" | "figure" | "comparison" | "closing";
+export type LayoutId = "cover" | "point" | "list" | "grid" | "stat" | "quote" | "figure" | "comparison" | "closing";
 export type ClaimStatus = "traced" | "flagged" | "kept";
 export interface Claim { text: string; kind: "fact" | "comparison" | "quote"; passageIds: number[]; status: ClaimStatus; reason: string | null; keptAt: number | null }
 export interface Slide { n: number; layout: LayoutId; slots: Record<string, unknown>; figureImageId: number | null; take: string | null; claims: Claim[]; issues: string[]; changedInReview: boolean }
