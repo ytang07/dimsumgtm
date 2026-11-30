@@ -1,7 +1,7 @@
 import { createReadStream, existsSync } from "node:fs";
 import type { FastifyInstance } from "fastify";
 import { isReading, addSource, refreshSource, type StudioDeps } from "./library/add";
-import { deleteSource, getImages, getPassages, getSource, listSources, setMine } from "./library/store";
+import { deleteSource, getImages, getPassages, getSource, listSources, projectsUsing, setMine } from "./library/store";
 import { studioPaths } from "./paths";
 import type { SourceKind } from "./types";
 
@@ -69,6 +69,9 @@ export async function studioRoutes(app: FastifyInstance, deps: StudioDeps) {
     const source = getSource(db, id);
     if (!source) return reply.code(404).send({ error: "Not found" });
     if (isReading(id)) return reply.code(409).send({ error: "This source is still being read." });
+    // A refresh replaces passage ids, which a project's claims cite.
+    const projects = projectsUsing(db, id);
+    if (projects.length) return reply.code(409).send({ error: "This source is used by a project. Branch the project after adding a fresh copy instead.", projects });
     if (source.kind === "file") return reply.code(400).send({ error: "Uploaded files can't be refreshed. Delete it and upload the file again." });
     return refreshSource(deps, id, modelOf(req.body?.modelId));
   });

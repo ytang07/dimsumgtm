@@ -1,4 +1,4 @@
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import sharp from "sharp";
@@ -37,5 +37,13 @@ describe("describeImages", () => {
     const p = scriptedProvider([[call("describe_images", { nope: 1 })]]);
     await expect(describeImages(p, [await img(1, 10)], "Post")).rejects.toThrow(/describe/i);
     expect(p.requests).toHaveLength(2);
+  });
+  it("skips an unreadable image and describes the rest", async () => {
+    const bad = await img(1, 10);
+    writeFileSync(bad.path, "not a png");
+    const good = await img(2, 10);
+    const p = scriptedProvider([[call("describe_images", { images: [{ imageId: 1, description: "x", slideWorthy: true }, { imageId: 2, description: "Good", slideWorthy: true }] })]]);
+    const out = await describeImages(p, [bad, good], "Post");
+    expect([...out.keys()]).toEqual([2]);
   });
 });

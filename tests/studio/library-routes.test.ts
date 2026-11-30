@@ -130,6 +130,19 @@ describe("library routes", () => {
     expect((await app.inject({ method: "DELETE", url: `/api/studio/sources/${id}` })).json()).toEqual({ ok: true });
     expect((await app.inject({ url: `/api/studio/sources/${id}` })).statusCode).toBe(404);
   });
+
+  it("refuses to refresh a source a project uses", async () => {
+    const blog = vi.fn(async () => result());
+    const app = await setupWith({ blog });
+    const id = (await post(app, "/api/studio/sources", { url: "https://b.com/used" })).json().source.id;
+    await whenSettled(id);
+    const pid = Number(db.prepare("insert into studio_projects (title, model_id, presets, state, created_at, updated_at) values ('Launch', 1, '[]', 'angles', 1, 1)").run().lastInsertRowid);
+    db.prepare("insert into studio_project_sources (project_id, source_id) values (?, ?)").run(pid, id);
+    const res = await post(app, `/api/studio/sources/${id}/refresh`, {});
+    expect(res.statusCode).toBe(409);
+    expect(res.json()).toEqual({ error: "This source is used by a project. Branch the project after adding a fresh copy instead.", projects: ["Launch"] });
+    expect(blog).toHaveBeenCalledTimes(1);
+  });
 });
 
 async function setupWith(readers: { blog?: any; arxiv?: any }, extra: Record<string, unknown> = {}) {

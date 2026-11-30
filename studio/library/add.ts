@@ -79,8 +79,9 @@ function run(deps: StudioDeps, id: number, read: () => Promise<ReadResult>, mine
       const found = await describeImages(provider, images, getSource(db, id)?.title ?? "");
       const upd = db.prepare("update studio_images set description = ?, slide_worthy = ? where id = ?");
       db.transaction(() => found.forEach((d, imageId) => upd.run(d.description, d.slideWorthy ? 1 : 0, imageId)))();
-    } catch {
+    } catch (err) {
       // Descriptions are optional; the source is already ready without them.
+      console.warn(`Couldn't describe images for source ${id}: ${(err as Error).message}`);
     }
   })().finally(() => inflight.delete(id));
   inflight.set(id, task);

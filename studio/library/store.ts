@@ -89,14 +89,18 @@ export function setMine(db: Db, id: number, mine: boolean): void {
   db.prepare("update studio_sources set mine = ? where id = ? and user_id = 'local'").run(mine ? 1 : 0, id);
 }
 
-export function deleteSource(db: Db, id: number, sourceDir?: string): { ok: true } | { ok: false; projects: string[] } {
-  const projects = db
+export function projectsUsing(db: Db, id: number): string[] {
+  return db
     .prepare(
       `select distinct p.title from studio_project_sources ps join studio_projects p on p.id = ps.project_id
        where ps.source_id = ? and p.user_id = 'local' order by p.title`,
     )
     .all(id)
     .map((r: any) => r.title as string);
+}
+
+export function deleteSource(db: Db, id: number, sourceDir?: string): { ok: true } | { ok: false; projects: string[] } {
+  const projects = projectsUsing(db, id);
   if (projects.length) return { ok: false, projects };
   const res = db.prepare("delete from studio_sources where id = ? and user_id = 'local'").run(id);
   if (res.changes && sourceDir) rmSync(join(sourceDir, String(id)), { recursive: true, force: true });

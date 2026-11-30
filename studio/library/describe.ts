@@ -48,9 +48,16 @@ export async function describeImages(provider: ModelProvider, images: SourceImag
           "(a chart, diagram or photo that carries meaning, not a logo, icon, avatar or decoration).",
       },
     ];
+    let sent = 0;
     for (const img of batch) {
-      content.push({ type: "text", text: `Image ${img.id}${img.caption ? ` (caption: ${img.caption})` : ""}:` }, await pngPart(img.path));
+      try {
+        content.push({ type: "text", text: `Image ${img.id}${img.caption ? ` (caption: ${img.caption})` : ""}:` }, await pngPart(img.path));
+        sent++;
+      } catch {
+        ids.delete(img.id); // unreadable file: skip it, describe the rest
+      }
     }
+    if (!sent) continue;
     const messages = [{ role: "user" as const, content }];
     let parsed: z.infer<typeof Args> | null = null;
     let problem = "";
