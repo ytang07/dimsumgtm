@@ -1,0 +1,221 @@
+import { useState } from "react";
+import { api, ApiError, PRESET_LABELS, type Diagram, type Infographic, type Output, type ProjectDetail, type Rule } from "../../api";
+import { ErrorNote } from "../common";
+import { Claims, type PassageLoader } from "./Claims";
+
+type Props = { project: ProjectDetail; load: PassageLoader; onSavedRules: (rules: Rule[]) => void; onChanged: () => void };
+
+const fileUrl = (project: ProjectDetail, o: Output) => `/api/studio/projects/${project.id}/outputs/${o.id}?v=${o.createdAt}`;
+
+// A comment box that sends one redo, with its own busy state and error.
+function RedoBox({ label, disabled, send }: { label: string; disabled: boolean; send: (comment: string) => Promise<void> }) {
+  const [open, setOpen] = useState(false);
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  if (!open) return <button type="button" className="quiet" disabled={disabled} onClick={() => setOpen(true)}>Redo with a comment</button>;
+  return (
+    <form
+      className="stack redo"
+      onSubmit={async (e) => {
+        e.preventDefault();
+        setBusy(true);
+        try {
+          await send(text.trim());
+          setOpen(false);
+          setText("");
+        } finally {
+          setBusy(false);
+        }
+      }}
+    >
+      <textarea rows={3} aria-label={label} value={text} disabled={busy || disabled} autoFocus onChange={(e) => setText(e.target.value)} />
+      <div className="row">
+        <button type="submit" className="primary" disabled={busy || disabled || !text.trim()}>{busy ? "Redoing…" : "Redo"}</button>
+        <button type="button" className="quiet" disabled={busy} onClick={() => setOpen(false)}>Cancel</button>
+      </div>
+    </form>
+  );
+}
+
+const Issues = ({ issues }: { issues: string[] }) => (issues.length ? <>{issues.map((t, i) => <p key={i} className="problem">{t}</p>)}</> : null);
+
+function InfographicSection({ project, info, load, act, locked }: Props & { info: Infographic; act: (fn: () => Promise<void>) => Promise<void>; locked: boolean }) {
+  const pages = project.outputs.filter((o) => o.kind === "infographic");
+  const atReview = project.state === "review";
+  // `act` refetches the project afterwards.
+  const keep = (point: number | "stat", claim: number) => act(async () => void (await api.post(`/api/studio/projects/${project.id}/infographic/keep`, { point, claim })));
+  return (
+    <section className="stack" aria-labelledby="infographic">
+      <h3 id="infographic">Infographic</h3>
+      {pages.length === 0 ? (
+        <p className="faint">Not rendered yet.</p>
+      ) : (
+        <div className="animation-row">
+          {pages.map((o) => (
+            <figure key={o.id}>
+              <a href={fileUrl(project, o)} target="_blank" rel="noreferrer"><img src={fileUrl(project, o)} alt={`Infographic, ${PRESET_LABELS[o.preset]}`} loading="lazy" /></a>
+              <figcaption className="row"><strong>{PRESET_LABELS[o.preset]}</strong><a href={fileUrl(project, o)} download>Download</a></figcaption>
+            </figure>
+          ))}
+        </div>
+      )}
+      <Issues issues={info.issues} />
+      <ol className="stack">
+        {info.points.map((p, i) => (
+          <li key={i} className="stack">
+            <div><strong>{p.label}</strong> {p.text}</div>
+            <Claims claims={p.claims} load={load} onKeep={atReview ? (c) => void keep(i, c) : undefined} keepDisabled={locked} />
+          </li>
+        ))}
+      </ol>
+      {info.stat && <Claims claims={info.stat.claims} load={load} onKeep={atReview ? (c) => void keep("stat", c) : undefined} keepDisabled={locked} />}
+      {atReview && (
+        <RedoBox
+          label="What to change on the infographic"
+          disabled={locked}
+          send={(comment) => act(async () => {
+            await api.post(`/api/studio/projects/${project.id}/infographic/redo`, { comment });
+          })}
+        />
+      )}
+    </section>
+  );
+}
+
+function DiagramCard({ project, d, load, act, locked }: Props & { d: Diagram; act: (fn: () => Promise<void>) => Promise<void>; locked: boolean }) {
+  const still = project.outputs.find((o) => o.kind === "diagram-still" && o.slideN === d.n);
+  const atReview = project.state === "review";
+  return (
+    <li className="stack panel">
+      <h4>{d.n}. {d.title}</h4>
+      <div className="animation-row">
+        {still && (
+          <figure>
+            <img src={fileUrl(project, still)} alt={`Diagram ${d.n}, finished`} loading="lazy" />
+            <figcaption>{d.sourceImageId != null ? "Redrawn" : "Built from the text"}</figcaption>
+          </figure>
+        )}
+        {d.sourceImageId != null && (
+          <figure>
+            <img src={`/api/studio/images/${d.sourceImageId}`} alt={`The original figure for diagram ${d.n}`} loading="lazy" />
+            <figcaption>The original figure</figcaption>
+          </figure>
+        )}
+      </div>
+      <Issues issues={d.issues} />
+      <ol className="stack">
+        {d.steps.map((s, i) => (
+          <li key={i} className="stack">
+            <span>{s.caption}</span>
+            <Claims
+              claims={[s.claim]}
+              load={load}
+              keepDisabled={locked}
+              onKeep={atReview ? () => void act(async () => {
+                await api.post(`/api/studio/projects/${project.id}/diagrams/${d.n}/steps/${i}/keep`);
+              }) : undefined}
+            />
+          </li>
+        ))}
+      </ol>
+      {atReview && (
+        <RedoBox
+          label={`What to change on diagram ${d.n}`}
+          disabled={locked}
+          send={(comment) => act(async () => {
+            await api.post(`/api/studio/projects/${project.id}/diagrams/${d.n}/redo`, { comment });
+          })}
+        />
+      )}
+    </li>
+  );
+}
+
+// Check-in 3, after the carousel: the infographic, the diagram video and its diagrams, and keeping them in step with the slides.
+export function FormatsReview(props: Props) {
+  const { project } = props;
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const locked = busy || project.busy;
+  const act = async (fn: () => Promise<void>) => {
+    setError(null);
+    setBusy(true);
+    try {
+      await fn();
+    } catch (e) {
+      setError((e as Error).message);
+      if (e instanceof ApiError && Array.isArray(e.body?.savedRules)) props.onSavedRules(e.body.savedRules);
+    } finally {
+      setBusy(false);
+      props.onChanged();
+    }
+  };
+  const derive = () => act(async () => void (await api.post(`/api/studio/projects/${project.id}/derive`)));
+  const wants = project.formats.infographic || project.formats.diagram;
+  const planned = !!project.infographic || project.diagrams.length > 0;
+  const videos = project.outputs.filter((o) => o.format === "diagram" && (o.kind === "mp4" || o.kind === "gif"));
+  const earlier = project.outputs.filter((o) => o.format === "slides");
+  const making = project.busy && !!project.progress && /^(Making the video|Checking the diagrams|Fixing diagram|Rendering the infographic)/.test(project.progress);
+  const failed = !project.busy && project.progress?.startsWith("Video failed") ? project.progress : null;
+
+  return (
+    <section className="panel stack" aria-label="Infographic and diagrams">
+      {!project.formats.carousel && project.state === "review" && (
+        <div className="row">
+          <h2 className="grow">Check-in 3 · Review</h2>
+          <button type="button" className="primary" disabled={locked} onClick={() => void act(async () => void (await api.post(`/api/studio/projects/${project.id}/finish`)))}>Finish</button>
+        </div>
+      )}
+      <ErrorNote error={error} />
+      {project.derivedStale && (
+        <div className="notice warn row">
+          <span className="grow">The infographic and diagrams were made from an earlier script.</span>
+          <button type="button" disabled={locked} onClick={() => void derive()}>Update infographic and diagrams</button>
+        </div>
+      )}
+      {!planned && (
+        <div className="row">
+          <span className="grow faint">{wants ? "The infographic and diagrams haven't been made for this project yet." : "This project makes only the carousel."}</span>
+          <button type="button" disabled={locked} onClick={() => void derive()}>Make infographic and diagrams</button>
+        </div>
+      )}
+      {making && <p className="faint" role="status">{project.progress}…</p>}
+      {failed && <div className="notice warn">{failed}</div>}
+
+      {project.infographic && <InfographicSection {...props} info={project.infographic} act={act} locked={locked} />}
+
+      {project.diagrams.length > 0 && (
+        <section className="stack" aria-labelledby="diagrams">
+          <h3 id="diagrams">Animated diagram</h3>
+          {videos.length > 0 && (
+            <div className="animation-row">
+              {videos.map((o) => (
+                <figure key={o.id}>
+                  {o.kind === "mp4" ? <video src={fileUrl(project, o)} controls loop muted playsInline preload="metadata" aria-label={`Video, ${PRESET_LABELS[o.preset]}`} /> : <img src={fileUrl(project, o)} alt="GIF of the first diagram" loading="lazy" />}
+                  <figcaption className="row"><strong>{o.kind === "mp4" ? PRESET_LABELS[o.preset] : "GIF"}</strong><a href={fileUrl(project, o)} download>Download</a></figcaption>
+                  {o.note && <p className="problem">{o.note}</p>}
+                </figure>
+              ))}
+            </div>
+          )}
+          <ol className="stack diagrams">
+            {project.diagrams.map((d) => <DiagramCard key={d.n} {...props} d={d} act={act} locked={locked} />)}
+          </ol>
+        </section>
+      )}
+
+      {earlier.length > 0 && (
+        <details>
+          <summary>Earlier slide animation</summary>
+          <div className="animation-row">
+            {earlier.map((o) => (
+              <figure key={o.id}>
+                {o.kind === "mp4" ? <video src={fileUrl(project, o)} controls loop muted playsInline preload="metadata" /> : <img src={fileUrl(project, o)} alt="Earlier slide animation" />}
+              </figure>
+            ))}
+          </div>
+        </details>
+      )}
+    </section>
+  );
+}

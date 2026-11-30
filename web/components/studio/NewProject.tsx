@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { api, PRESET_IDS, PRESET_LABELS, type Model, type PresetId, type Project, type Source, type StyleSnapshot } from "../../api";
+import { api, FORMAT_LABELS, FORMATS, PRESET_FORMATS, PRESET_IDS, PRESET_LABELS, unservedFormat, type Format, type Model, type PresetId, type Project, type Source, type StyleSnapshot } from "../../api";
 import { go, useApi } from "../../hooks";
 import { ErrorNote, ModelSelect } from "../common";
 
@@ -13,6 +13,7 @@ export function PresetPicks({ value, onChange, disabled }: { value: PresetId[]; 
         <label key={p} className="check">
           <input type="checkbox" checked={value.includes(p)} onChange={(e) => onChange(e.target.checked ? [...value, p] : value.filter((x) => x !== p))} />
           {PRESET_LABELS[p]}
+          <span className="faint"> · {PRESET_FORMATS[p].length === 3 ? "all three" : PRESET_FORMATS[p].map((f) => FORMAT_LABELS[f].toLowerCase()).join(", ")}</span>
         </label>
       ))}
     </fieldset>
@@ -28,6 +29,8 @@ export function NewProject({ onCancel }: { onCancel: () => void }) {
   const [title, setTitle] = useState("");
   const [modelId, setModelId] = useState<number | null>(null);
   const [presets, setPresets] = useState<PresetId[] | null>(null);
+  const [formats, setFormats] = useState<Record<Format, boolean>>({ carousel: true, infographic: true, diagram: true });
+  const [pause, setPause] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -35,6 +38,7 @@ export function NewProject({ onCancel }: { onCancel: () => void }) {
     if (presets == null && style.data) setPresets(style.data.settings.defaultPresets);
   }, [style.data]);
 
+  const unserved = unservedFormat(formats, presets ?? []);
   const ready = (sources.data ?? []).filter((s) => s.status === "ready");
   const needle = q.trim().toLowerCase();
   const shown = needle ? ready.filter((s) => `${s.title} ${s.origin} ${s.authors.join(" ")}`.toLowerCase().includes(needle)) : ready;
@@ -44,7 +48,7 @@ export function NewProject({ onCancel }: { onCancel: () => void }) {
     setError(null);
     setBusy(true);
     try {
-      const p = await api.post<Project>("/api/studio/projects", { sourceIds: picked, modelId, presets: presets ?? undefined, ...(title.trim() && { title: title.trim() }) });
+      const p = await api.post<Project>("/api/studio/projects", { sourceIds: picked, modelId, presets: presets ?? undefined, formats, pauseAfterCarousel: pause && formats.carousel, ...(title.trim() && { title: title.trim() }) });
       go(`studio/${p.id}`);
     } catch (e) {
       setError((e as Error).message);
@@ -99,9 +103,25 @@ export function NewProject({ onCancel }: { onCancel: () => void }) {
         )}
       </div>
       {models.data?.find((m) => m.id === modelId)?.caps.vision === false && <p className="faint">This model can't check slides visually; only text fit is checked.</p>}
+      <fieldset className="presets">
+        <legend>Make</legend>
+        {FORMATS.map((f) => (
+          <label key={f} className="check">
+            <input type="checkbox" checked={formats[f]} onChange={(e) => setFormats((x) => ({ ...x, [f]: e.target.checked }))} />
+            {FORMAT_LABELS[f]}
+          </label>
+        ))}
+      </fieldset>
       <PresetPicks value={presets ?? []} onChange={setPresets} />
+      {formats.carousel && (formats.infographic || formats.diagram) && (
+        <label className="check">
+          <input type="checkbox" checked={pause} onChange={(e) => setPause(e.target.checked)} />
+          Check in after the carousel, before the infographic and diagram are made
+        </label>
+      )}
+      {unserved && <p className="problem">{FORMAT_LABELS[unserved]} needs a size that serves it.</p>}
       <div className="row">
-        <button type="button" className="primary" disabled={busy || !picked.length || modelId == null || !presets?.length} onClick={() => void create()}>
+        <button type="button" className="primary" disabled={busy || !picked.length || modelId == null || !presets?.length || !FORMATS.some((f) => formats[f]) || !!unserved} onClick={() => void create()}>
           {busy ? "Creating…" : "Create"}
         </button>
         <button type="button" className="quiet" onClick={onCancel}>Cancel</button>

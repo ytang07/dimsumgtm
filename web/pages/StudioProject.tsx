@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, PRESET_LABELS, WORKING_STATES, type GlossedPassage, type Model, type ProjectDetail, type Rule, type SourceDetail } from "../api";
 import { ErrorNote, PageHead } from "../components/common";
 import { Angles } from "../components/studio/Angles";
+import { CarouselCheckin } from "../components/studio/CarouselCheckin";
+import { FormatsReview } from "../components/studio/FormatsReview";
 import { ReviewCheckin } from "../components/studio/ReviewCheckin";
 import { SavedRules } from "../components/studio/SavedRules";
 import { ScriptCheckin } from "../components/studio/ScriptCheckin";
@@ -14,6 +16,8 @@ const WORKING_NOTE: Partial<Record<ProjectDetail["state"], string>> = {
   reading: "Reading your sources and finding angles…",
   scripting: "Writing the script…",
   rendering: "Rendering the slides and checking them…",
+  deriving: "Planning the infographic and diagrams…",
+  producing: "Making the infographic and the diagram video…",
 };
 const POLL_MS = 1500;
 const PREVIEW_POLL_MS = 3000;
@@ -209,15 +213,27 @@ export function StudioProject({ id }: { id: number }) {
             }}
           />
         )}
+        {data.state === "carousel" && <CarouselCheckin project={data} onSavedRules={addRules} onContinued={refresh} />}
         {(data.state === "review" || data.state === "done") && (
-          <ReviewCheckin
-            key={data.presets.join(",")}
-            project={data}
-            onRedone={(slides, outputs) => patch({ slides, outputs })}
-            onSavedRules={addRules}
-            onChanged={refresh}
-            onBranched={(b) => go(`studio/${b}`)}
-          />
+          <>
+            {data.busy && data.progress && (
+              <section className="panel working" role="status" aria-live="polite">
+                <span className="dot running" aria-hidden="true" />
+                <p>{data.progress}</p>
+              </section>
+            )}
+            {data.formats.carousel && (
+              <ReviewCheckin
+                key={data.presets.join(",")}
+                project={data}
+                onRedone={(slides, outputs) => patch({ slides, outputs })}
+                onSavedRules={addRules}
+                onChanged={refresh}
+                onBranched={(b) => go(`studio/${b}`)}
+              />
+            )}
+            <FormatsReview project={data} load={loadPassage} onSavedRules={addRules} onChanged={refresh} />
+          </>
         )}
         <SavedRules rules={savedRules} onUndone={(rid) => setSavedRules((r) => r.filter((x) => x.id !== rid))} />
       </div>
