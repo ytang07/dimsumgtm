@@ -47,15 +47,30 @@ AGENT_HUB_HOME=/tmp/agent-hub-demo npm run dev
 
 ## Content studio
 
-Turns sources into slides in three places:
+Turns sources into a carousel, a one-page infographic and an animated-diagram video, in three places:
 
 1. **Library:** add a blog URL, an arXiv link, or upload PDF, Markdown, text or images.
-2. **Studio:** pick sources and start. It checks in with you three times: the angle, the script, and a review. Outputs are PNG slides plus a PDF for each preset, and an animation (MP4 and GIF) at the first preset's size.
+2. **Studio:** pick sources and start. It checks in with you on the angle and the script. Then it makes the carousel, plans the infographic and diagrams from the approved script, and shows everything at a final review. Tick "Check in after the carousel" to look at the carousel before the other two are made.
 3. **Style guide:** a brand kit built from your logo, and rules it remembers from your comments.
 
-The first render downloads Remotion's Chrome Headless Shell once (about 140 MB, into `node_modules`). Rendering also fetches the built-in fonts from Google Fonts, so it needs the network.
+**Formats and sizes.** A project makes all three by default; untick what you don't want.
 
-**Animation:** each slide holds long enough to read (3.5 to 9 seconds), its text enters in turn, and slides are joined by a transition. Speed, entrance, transition and whether key numbers pop in are set under Animation in the style guide, or by a comment such as "slower, no zoom". The GIF is about 720 px wide at 12 fps; one over 15 MB is made again at 540 px, then kept with a note. Untick "Also make an animation" on a new project to skip it, and use Make animation at check-in 3 to add one later. Redoing a slide makes the animation again in the background.
+| Size | For | Carousel | Infographic | Video |
+|---|---|---|---|---|
+| 4:5 | Instagram, LinkedIn | yes | yes | yes |
+| 3:4 | RedNote | yes | yes | yes |
+| 9:16 | YouTube Shorts | | | yes |
+| Square, Landscape | | yes | | |
+
+**Carousel rules.** A one-column list has 3 points, and 4 points go in a 2×2 grid. A comparison that fills less than 60% of its slide gets a "My take" box underneath. Every cover leads with your headshot; upload it under Style guide → Brand kit.
+
+**Infographic.** One page per size that sums up the carousel: a title band, 3 or 4 points with their sources, an optional stat and take, and your handle.
+
+**Animated diagrams.** One to three diagrams per video. A source's own figure (an architecture, a pipeline, a loop) is redrawn as boxes and arrows in your brand colors; without one, a flow is built from the text. Every box label is checked against the figure and the sources, and a vision model compares each redraw with the original. Each diagram builds up step by step with a caption, and the video ends on your handle. The MP4 is made at each video size; the GIF shows the first diagram at the first feed size (about 720 px, 12 fps, under 15 MB where possible). Speed, entrances, transitions and the travelling highlight follow Animation in the style guide.
+
+**Keeping them in step.** Redoing a slide marks the infographic and diagrams out of date; "Update infographic and diagrams" plans them again from the new script. Re-rendering re-makes them from their existing plan.
+
+The first render downloads Remotion's Chrome Headless Shell once (about 140 MB, into `node_modules`). Rendering also fetches the built-in fonts from Google Fonts, so it needs the network.
 
 **Remotion license:** free for individuals and for-profit companies of up to 3 people. A company of 4 or more needs a Remotion Company License. Re-check the terms before upgrading to Remotion 5.
 
