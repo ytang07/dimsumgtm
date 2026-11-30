@@ -210,26 +210,26 @@ export const MIGRATIONS: string[] = [
   update accounts set login_id = (select id from logins where logins.platform = accounts.platform);
   `,
   `
-  create table studio_sources (id integer primary key, user_id text not null default 'local', kind text not null check (kind in ('blog','arxiv','file')),
+  create table if not exists studio_sources (id integer primary key, user_id text not null default 'local', kind text not null check (kind in ('blog','arxiv','file')),
     origin text not null, title text not null default '', authors text not null default '[]', published_at integer, mine integer not null default 0,
     status text not null check (status in ('reading','ready','failed')), error text, added_at integer not null, read_at integer, unique (user_id, origin));
-  create table studio_passages (id integer primary key, source_id integer not null references studio_sources(id) on delete cascade, n integer not null, section text, text text not null, gloss text);
-  create index studio_passages_source on studio_passages(source_id, n);
-  create table studio_images (id integer primary key, source_id integer not null references studio_sources(id) on delete cascade, n integer not null,
+  create table if not exists studio_passages (id integer primary key, source_id integer not null references studio_sources(id) on delete cascade, n integer not null, section text, text text not null, gloss text);
+  create index if not exists studio_passages_source on studio_passages(source_id, n);
+  create table if not exists studio_images (id integer primary key, source_id integer not null references studio_sources(id) on delete cascade, n integer not null,
     path text not null, width integer not null, height integer not null, caption text, description text, slide_worthy integer not null default 0);
-  create table studio_assets (id integer primary key, user_id text not null default 'local', sha256 text not null, role text not null check (role in ('logo','headshot','font')),
+  create table if not exists studio_assets (id integer primary key, user_id text not null default 'local', sha256 text not null, role text not null check (role in ('logo','headshot','font')),
     path text not null, mime text not null, name text, created_at integer not null);
-  create table studio_brand (user_id text primary key default 'local', kit text not null, settings text not null);
-  create table studio_rules (id integer primary key, user_id text not null default 'local', text text not null, status text not null default 'active' check (status in ('active','replaced','deleted')),
+  create table if not exists studio_brand (user_id text primary key default 'local', kit text not null, settings text not null);
+  create table if not exists studio_rules (id integer primary key, user_id text not null default 'local', text text not null, status text not null default 'active' check (status in ('active','replaced','deleted')),
     replaced_by integer references studio_rules(id), project_id integer, checkin integer, created_at integer not null);
-  create table studio_projects (id integer primary key, user_id text not null default 'local', title text not null, model_id integer not null, presets text not null,
+  create table if not exists studio_projects (id integer primary key, user_id text not null default 'local', title text not null, model_id integer not null, presets text not null,
     state text not null, failed_from text, error text, progress text, angles text not null default '[]', context_note text, chosen_angle text, usage text not null default '{"inputTokens":0,"outputTokens":0}',
     created_at integer not null, updated_at integer not null);
-  create table studio_project_sources (project_id integer not null references studio_projects(id) on delete cascade, source_id integer not null references studio_sources(id), primary key (project_id, source_id));
-  create table studio_slides (id integer primary key, project_id integer not null references studio_projects(id) on delete cascade, n integer not null, layout text not null,
+  create table if not exists studio_project_sources (project_id integer not null references studio_projects(id) on delete cascade, source_id integer not null references studio_sources(id), primary key (project_id, source_id));
+  create table if not exists studio_slides (id integer primary key, project_id integer not null references studio_projects(id) on delete cascade, n integer not null, layout text not null,
     slots text not null, figure_image_id integer references studio_images(id), take text, claims text not null default '[]', issues text not null default '[]', changed_in_review integer not null default 0);
-  create table studio_outputs (id integer primary key, project_id integer not null references studio_projects(id) on delete cascade, preset text not null, kind text not null check (kind in ('png','pdf','preview')),
+  create table if not exists studio_outputs (id integer primary key, project_id integer not null references studio_projects(id) on delete cascade, preset text not null, kind text not null check (kind in ('png','pdf','preview')),
     slide_n integer, path text not null, created_at integer not null);
-  create table studio_checkins (id integer primary key, project_id integer not null references studio_projects(id) on delete cascade, checkin integer not null, comment text not null, created_at integer not null);
+  create table if not exists studio_checkins (id integer primary key, project_id integer not null references studio_projects(id) on delete cascade, checkin integer not null, comment text not null, created_at integer not null);
   `,
 ];
