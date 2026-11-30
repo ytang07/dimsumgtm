@@ -1,10 +1,15 @@
-import type { FastifyInstance } from "fastify";
+import { createReadStream, existsSync } from "node:fs";
+import type { FastifyInstance, FastifyReply } from "fastify";
+import { now } from "../../server/db/client";
 import type { StudioDeps } from "../library/add";
 import { applyExtracted, extractRules } from "../style/rules";
 import { listRules, type Rule } from "../style/store";
-import type { PresetId, Project } from "../types";
-import { addCheckin, createProject, getOutputs, getProject, getSlides, listProjects, ProjectInputError, setChosenAngle } from "./projects";
-import { isBusy, runStage, trackedProvider, type Stage, type StageOpts } from "./runner";
+import type { PresetId, Project, Slide } from "../types";
+import { addCheckin, createProject, getOutputs, getProject, getSlides, listProjects, ProjectInputError, saveSlides, setChosenAngle } from "./projects";
+import { BusyError, exclusive, isBusy, runStage, schedulePreviews, scriptCtx, trackedProvider, type Stage, type StageOpts } from "./runner";
+import { carryKept, reviseSlides, SlidesInput, toSlides, withCredits } from "./script";
+import { zodProblem } from "./tool";
+import { checkSlides, headingOf } from "./trace";
 
 const BUSY = "This project is already working on a step.";
 
@@ -13,6 +18,11 @@ const start = (deps: StudioDeps, id: number, stage: Stage, opts?: StageOpts) => 
 
 const anglesContext = (p: Project) =>
   `Check-in 1 (angles) for the carousel "${p.title}". Angles shown:\n${p.angles.map((a, i) => `${i + 1}. ${a.hook} (for ${a.audience}): ${a.argument}`).join("\n")}`;
+
+const scriptContext = (p: Project, slides: Slide[]) =>
+  `Check-in 2 (script) for the carousel "${p.title}". Slides shown:\n${slides.map((s) => `${s.n}. ${s.layout}: ${headingOf(s)}`).join("\n")}`;
+
+const plural = (k: number) => `${k} claim${k === 1 ? " is" : "s are"}`;
 
 export async function projectRoutes(app: FastifyInstance, deps: StudioDeps) {
   const { db } = deps;
@@ -75,5 +85,86 @@ export async function projectRoutes(app: FastifyInstance, deps: StudioDeps) {
       start(deps, project.id, "angles", { feedback: { comment: pieceOnly || "More angles, different from these.", previous: project.angles } });
     }
     return { project: getProject(db, project.id), savedRules };
+  });
+
+  // Check-in 2 actions need the script to be open and nothing else running on the project.
+  const atScript = (id: number, reply: FastifyReply): Project | undefined => {
+    const project = getProject(db, id);
+    if (!project) return void reply.code(404).send({ error: "Not found" });
+    if (project.state !== "script") return void reply.code(409).send({ error: "The script isn't open for changes right now." });
+    if (isBusy(project.id)) return void reply.code(409).send({ error: BUSY });
+    return project;
+  };
+
+  app.put<{ Params: { id: string }; Body: { slides?: unknown } }>("/api/studio/projects/:id/slides", async (req, reply) => {
+    const project = atScript(Number(req.params.id), reply);
+    if (!project) return;
+    const input = SlidesInput.safeParse(req.body?.slides);
+    if (!input.success) return reply.code(400).send({ error: zodProblem(input.error) });
+    const ctx = scriptCtx(db, project);
+    const parsed = toSlides(input.data, ctx);
+    if (!parsed.ok) return reply.code(400).send({ error: parsed.error });
+    const slides = carryKept(getSlides(db, project.id), input.data.map((s) => s.n), parsed.value);
+    const saved = saveSlides(db, project.id, checkSlides(withCredits(slides, ctx.sources), ctx.passages));
+    schedulePreviews(deps, project.id);
+    return { slides: saved };
+  });
+
+  app.post<{ Params: { id: string; n: string }; Body: { claim?: unknown } }>("/api/studio/projects/:id/slides/:n/keep", async (req, reply) => {
+    const project = atScript(Number(req.params.id), reply);
+    if (!project) return;
+    const i = req.body?.claim;
+    if (typeof i !== "number" || !Number.isInteger(i)) return reply.code(400).send({ error: "claim must be the claim's index on the slide" });
+    const slides = getSlides(db, project.id);
+    const slide = slides.find((s) => s.n === Number(req.params.n));
+    const claim = slide?.claims[i];
+    if (!slide || !claim) return reply.code(404).send({ error: "Not found" });
+    if (claim.status !== "flagged") return reply.code(409).send({ error: "Only a flagged claim can be kept." });
+    slide.claims[i] = { ...claim, status: "kept", keptAt: now() };
+    return { slides: saveSlides(db, project.id, slides) };
+  });
+
+  app.post<{ Params: { id: string }; Body: { comment?: unknown } }>("/api/studio/projects/:id/comment", async (req, reply) => {
+    const project = atScript(Number(req.params.id), reply);
+    if (!project) return;
+    const comment = typeof req.body?.comment === "string" ? req.body.comment.trim() : "";
+    if (!comment) return reply.code(400).send({ error: "Write a comment first." });
+    addCheckin(db, project.id, 2, comment);
+    let savedRules: Rule[] = [];
+    try {
+      return await exclusive(project.id, async () => {
+        const provider = trackedProvider(deps, project.id);
+        const slides = getSlides(db, project.id);
+        const extracted = await extractRules(provider, comment, listRules(db), scriptContext(project, slides));
+        savedRules = applyExtracted(db, extracted, { projectId: project.id, checkin: 2 });
+        const pieceOnly = extracted.pieceOnly.trim();
+        if (pieceOnly) {
+          saveSlides(db, project.id, await reviseSlides(provider, scriptCtx(db, project), slides, pieceOnly, "all"));
+          schedulePreviews(deps, project.id);
+        }
+        return { slides: getSlides(db, project.id), savedRules };
+      });
+    } catch (err) {
+      if (err instanceof BusyError) return reply.code(409).send({ error: BUSY });
+      return reply.code(502).send({ error: (err as Error).message, savedRules });
+    }
+  });
+
+  app.post<{ Params: { id: string } }>("/api/studio/projects/:id/approve", async (req, reply) => {
+    const project = atScript(Number(req.params.id), reply);
+    if (!project) return;
+    const flagged = getSlides(db, project.id).flatMap((s) => s.claims.filter((c) => c.status === "flagged").map((c) => ({ n: s.n, claim: c.text })));
+    if (flagged.length) return reply.code(409).send({ error: `${plural(flagged.length)} still flagged`, flagged });
+    start(deps, project.id, "render");
+    return getProject(db, project.id);
+  });
+
+  app.get<{ Params: { id: string; n: string } }>("/api/studio/projects/:id/previews/:n", async (req, reply) => {
+    const project = getProject(db, Number(req.params.id));
+    const row = project
+      ? (db.prepare("select path from studio_outputs where project_id = ? and kind = 'preview' and slide_n = ? order by id desc limit 1").get(project.id, Number(req.params.n)) as { path: string } | undefined)
+      : undefined;
+    if (!row || !existsSync(row.path)) return reply.code(404).send({ error: "Not found" });
+    return reply.type("image/png").send(createReadStream(row.path));
   });
 }

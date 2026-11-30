@@ -2,7 +2,10 @@ import { createReadStream, existsSync } from "node:fs";
 import type { FastifyInstance } from "fastify";
 import { projectRoutes } from "./create/routes";
 import { isReading, addSource, refreshSource, type StudioDeps } from "./library/add";
-import { deleteSource, getImages, getPassages, getSource, listSources, projectsUsing, setMine } from "./library/store";
+import { getModel } from "../server/providers/registry";
+import { latestModelId } from "./create/projects";
+import { glossPassage, needsGloss } from "./library/gloss";
+import { deleteSource, getImages, getPassage, getPassages, getSource, listSources, projectsUsing, setGloss, setMine } from "./library/store";
 import { studioPaths } from "./paths";
 import { styleRoutes, STYLE_UPLOAD_TYPES } from "./style/routes";
 import type { SourceKind } from "./types";
@@ -96,5 +99,23 @@ export async function studioRoutes(app: FastifyInstance, deps: StudioDeps) {
       .get(Number(req.params.id)) as { path: string } | undefined;
     if (!row || !existsSync(row.path)) return reply.code(404).send({ error: "Not found" });
     return reply.type("image/png").send(createReadStream(row.path));
+  });
+
+  // A Chinese (or Japanese) passage comes with an English gloss, made once and cached.
+  app.get<{ Params: { id: string }; Querystring: { modelId?: string } }>("/api/studio/passages/:id", async (req, reply) => {
+    const passage = getPassage(db, Number(req.params.id));
+    if (!passage) return reply.code(404).send({ error: "Not found" });
+    if (!needsGloss(passage.text)) return { ...passage, gloss: null };
+    if (passage.gloss) return passage;
+    const modelId = modelOf(req.query.modelId) ?? latestModelId(db);
+    if (modelId == null || !getModel(db, modelId)) return reply.code(400).send({ error: "Pick a model to translate this passage." });
+    if (!deps.providerFor) return reply.code(400).send({ error: "No model is set up. Add one in Settings." });
+    try {
+      const gloss = await glossPassage(deps.providerFor(modelId), passage);
+      setGloss(db, passage.id, gloss);
+      return { ...passage, gloss };
+    } catch (err) {
+      return reply.code(502).send({ error: `Couldn't translate the passage: ${(err as Error).message}` });
+    }
   });
 }

@@ -111,3 +111,8 @@ export function getOutputs(db: Db, projectId: number): Output[] {
     .all(projectId)
     .map((r: any) => ({ id: r.id, preset: r.preset, kind: r.kind, slideN: r.slide_n, createdAt: r.created_at }));
 }
+
+export function latestModelId(db: Db): number | null {
+  const r = db.prepare("select model_id from studio_projects where user_id = 'local' order by created_at desc, id desc limit 1").get() as { model_id: number } | undefined;
+  return r?.model_id ?? null;
+}

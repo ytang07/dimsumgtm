@@ -1,9 +1,10 @@
+import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import type { ModelProvider } from "../../server/providers/types";
 import type { Rule, StudioSettings } from "../style/store";
 import { LAYOUTS } from "../templates/layouts";
 import type { Angle, Claim, LayoutId, Passage, Slide, Source } from "../types";
-import { callTool, rulesText, zodProblem } from "./tool";
+import { callTool, rulesText, ToolFailedError, zodProblem, type Parsed } from "./tool";
 import { checkSlides } from "./trace";
 
 export interface ScriptCtx {
@@ -19,19 +20,18 @@ export interface ScriptCtx {
   note?: string;
 }
 
-const Args = z.object({
-  slides: z
-    .array(
-      z.object({
-        layout: z.string(),
-        slots: z.record(z.string(), z.unknown()),
-        figureImageId: z.number().int().nullish(),
-        take: z.string().nullish(),
-        claims: z.array(z.object({ text: z.string().trim().min(1), kind: z.enum(["fact", "comparison", "quote"]), passageIds: z.array(z.number()) })).default([]),
-      }),
-    )
-    .min(2),
+// One slide as the model (or Yujian's editor) sends it; `n` is the slide's number before the change, absent for a new slide.
+const SlideArg = z.object({
+  n: z.number().int().nullish(),
+  layout: z.string(),
+  slots: z.record(z.string(), z.unknown()),
+  figureImageId: z.number().int().nullish(),
+  take: z.string().nullish(),
+  claims: z.array(z.object({ text: z.string().trim().min(1), kind: z.enum(["fact", "comparison", "quote"]), passageIds: z.array(z.number()) })).default([]),
 });
+export const SlidesInput = z.array(SlideArg).min(2);
+export type SlideInput = z.infer<typeof SlideArg>;
+const Args = z.object({ slides: SlidesInput });
 
 // A compact type for each layout's slots, e.g. `{ heading: string, items: string[2-5] }`.
 function shape(s: any): string {
@@ -51,41 +51,36 @@ const layoutList = ids
   })
   .join("\n");
 
-const TOOL = {
-  name: "write_script",
-  description: "Write the carousel slide by slide.",
-  parameters: {
-    type: "object",
-    properties: {
-      slides: {
-        type: "array",
-        items: {
-          type: "object",
-          properties: {
-            layout: { type: "string", enum: ids },
-            slots: { type: "object", description: "The layout's slots, exactly as listed." },
-            figureImageId: { type: "number", description: "An image id I<id> from the sources, without the I." },
-            take: { type: "string", description: "Yujian's opinion for this slide, if the angle calls for one." },
-            claims: {
-              type: "array",
-              items: {
-                type: "object",
-                properties: {
-                  text: { type: "string" },
-                  kind: { type: "string", enum: ["fact", "comparison", "quote"] },
-                  passageIds: { type: "array", items: { type: "number" }, description: "Passage ids P<id> the claim rests on, without the P." },
-                },
-                required: ["text", "kind", "passageIds"],
-              },
-            },
-          },
-          required: ["layout", "slots", "claims"],
+const slideSchema = (withN: boolean) => ({
+  type: "object",
+  properties: {
+    ...(withN ? { n: { type: "number", description: "The slide's current number. Required for every existing slide; leave it out only for a new slide, such as the second half of a split." } } : {}),
+    layout: { type: "string", enum: ids },
+    slots: { type: "object", description: "The layout's slots, exactly as listed." },
+    figureImageId: { type: "number", description: "An image id I<id> from the sources, without the I." },
+    take: { type: "string", description: "Yujian's opinion for this slide, if the angle calls for one." },
+    claims: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: {
+          text: { type: "string" },
+          kind: { type: "string", enum: ["fact", "comparison", "quote"] },
+          passageIds: { type: "array", items: { type: "number" }, description: "Passage ids P<id> the claim rests on, without the P." },
         },
+        required: ["text", "kind", "passageIds"],
       },
     },
-    required: ["slides"],
   },
-};
+  required: ["layout", "slots", "claims"],
+});
+const tool = (name: string, description: string, withN: boolean) => ({
+  name,
+  description,
+  parameters: { type: "object", properties: { slides: { type: "array", items: slideSchema(withN) } }, required: ["slides"] },
+});
+const WRITE = tool("write_script", "Write the carousel slide by slide.", false);
+const REVISE = tool("revise_slides", "Return the full revised slide list, every slide in order.", true);
 
 const short = (authors: string[]) => (authors.length > 3 ? `${authors.slice(0, 3).join(", ")} et al.` : authors.join(", "));
 
@@ -98,7 +93,8 @@ export function withCredits(slides: Slide[], sources: Source[]): Slide[] {
   });
 }
 
-function toSlides(raw: z.infer<typeof Args>["slides"], ctx: ScriptCtx): { ok: true; value: Slide[] } | { ok: false; error: string } {
+// Checks layouts, slots, figures and cover/closing order; claims start out traced, to be checked by `checkSlides`.
+export function toSlides(raw: SlideInput[], ctx: Pick<ScriptCtx, "passageIds" | "imageIds">): Parsed<Slide[]> {
   const errors: string[] = [];
   const slides = raw.map((r, i): Slide => {
     const at = `slide ${i + 1}`;
@@ -120,10 +116,10 @@ function toSlides(raw: z.infer<typeof Args>["slides"], ctx: ScriptCtx): { ok: tr
   return errors.length ? { ok: false, error: errors.join("; ") } : { ok: true, value: slides };
 }
 
-export async function writeScript(provider: ModelProvider, ctx: ScriptCtx, angle: Angle): Promise<Slide[]> {
+function scriptSystem(ctx: ScriptCtx, intro: string): string {
   const { min, max } = ctx.settings.slideCount;
-  const system = [
-    "You write a LinkedIn carousel script in English for Yujian, slide by slide, from the sources you're given.",
+  return [
+    intro,
     "Each slide picks a layout and fills its slots with plain text. Never write markup or CSS.",
     `Keep each slide within ${ctx.settings.maxWordsPerSlide} words. Use ${min}-${max} slides; the first is a cover and the last is a closing slide.`,
     "Layouts and their slots:",
@@ -135,6 +131,16 @@ export async function writeScript(provider: ModelProvider, ctx: ScriptCtx, angle
     "Yujian's style rules:",
     rulesText(ctx.rules),
   ].join("\n");
+}
+
+const parseWith = (ctx: ScriptCtx, then: (raw: SlideInput[], slides: Slide[]) => Parsed<Slide[]> = (_r, slides) => ({ ok: true, value: slides })) => (args: unknown): Parsed<Slide[]> => {
+  const r = Args.safeParse(args);
+  if (!r.success) return { ok: false, error: zodProblem(r.error) };
+  const slides = toSlides(r.data.slides, ctx);
+  return slides.ok ? then(r.data.slides, slides.value) : slides;
+};
+
+export async function writeScript(provider: ModelProvider, ctx: ScriptCtx, angle: Angle): Promise<Slide[]> {
   const user = [
     `Sources:\n\n${ctx.sourceText}`,
     "",
@@ -145,15 +151,81 @@ export async function writeScript(provider: ModelProvider, ctx: ScriptCtx, angle
     ...(ctx.note ? [`Yujian's note for this piece: ${ctx.note}`] : []),
   ].join("\n");
   const slides = await callTool(provider, {
-    system,
+    system: scriptSystem(ctx, "You write a LinkedIn carousel script in English for Yujian, slide by slide, from the sources you're given."),
     user,
-    tool: TOOL,
+    tool: WRITE,
     maxTokens: 8000,
     failure: "Couldn't get a usable script from the model",
-    parse: (args) => {
-      const r = Args.safeParse(args);
-      return r.success ? toSlides(r.data.slides, ctx) : { ok: false, error: zodProblem(r.error) };
-    },
+    parse: parseWith(ctx),
   });
   return checkSlides(withCredits(slides, ctx.sources), ctx.passages);
+}
+
+const withoutCredits = ({ credits: _c, ...slots }: Record<string, unknown>) => slots;
+const claimKey = (s: Pick<Slide, "claims">, withPassages: boolean) => s.claims.map((c) => (withPassages ? [c.text, c.kind, c.passageIds] : c.text));
+
+// A keep covers what Yujian saw: an edited slide's kept claims go back through the check, an untouched one keeps them.
+export function carryKept(old: Slide[], from: (number | null | undefined)[], next: Slide[]): Slide[] {
+  return next.map((s, i) => {
+    const o = old.find((x) => x.n === from[i]);
+    const same = o && isDeepStrictEqual(withoutCredits(o.slots), withoutCredits(s.slots)) && isDeepStrictEqual(claimKey(o, true), claimKey(s, true));
+    return same ? { ...s, claims: o.claims } : s;
+  });
+}
+
+export class RevisionRefusedError extends Error {
+  // The slides as they were before the revision.
+  constructor(message: string, readonly slides: Slide[]) {
+    super(message);
+  }
+}
+
+const unchanged = (o: Slide, r: SlideInput, s: Slide) =>
+  o.layout === s.layout && isDeepStrictEqual(withoutCredits(o.slots), withoutCredits(s.slots)) && (o.take ?? null) === (r.take?.trim() || null) && isDeepStrictEqual(claimKey(o, false), claimKey(s, false));
+
+// With a target list, every other slide must come back exactly as it was; a target slide may become 1-2 slides.
+function guardTargets(old: Slide[], target: number[], raw: SlideInput[], slides: Slide[]): Parsed<Slide[]> {
+  const errors: string[] = [];
+  const only = `only slide${target.length === 1 ? "" : "s"} ${target.join(", ")} may change`;
+  const known = new Set(old.map((o) => o.n));
+  const seen = new Set<number>();
+  raw.forEach((r) => {
+    if (r.n == null) return;
+    if (!known.has(r.n)) errors.push(`there is no slide ${r.n}; leave n out for a new slide`);
+    else if (seen.has(r.n)) errors.push(`slide ${r.n} appears twice`);
+    seen.add(r.n);
+  });
+  const out = slides.map((s, i) => {
+    const n = raw[i].n;
+    const o = n != null && !target.includes(n) ? old.find((x) => x.n === n) : undefined;
+    if (!o) return s;
+    if (!unchanged(o, raw[i], s)) errors.push(`slide ${n} was changed, but ${only}; return it exactly as it was`);
+    return o;
+  });
+  for (const o of old) if (!target.includes(o.n) && !seen.has(o.n)) errors.push(`slide ${o.n} is missing, but ${only}; return it exactly as it was, with its n`);
+  const revised = raw.filter((r) => r.n == null || target.includes(r.n)).length;
+  if (revised > target.length * 2) errors.push("each revised slide may become at most 2 slides");
+  return errors.length ? { ok: false, error: errors.join("; ") } : { ok: true, value: out };
+}
+
+const forModel = (slides: Slide[]) =>
+  JSON.stringify(slides.map((s) => ({ n: s.n, layout: s.layout, slots: withoutCredits(s.slots), figureImageId: s.figureImageId, take: s.take, claims: s.claims.map(({ text, kind, passageIds }) => ({ text, kind, passageIds })) })), null, 1);
+
+export async function reviseSlides(provider: ModelProvider, ctx: ScriptCtx, slides: Slide[], instruction: string, target: number[] | "all"): Promise<Slide[]> {
+  const scope = target === "all" ? "You may change any slide, add, cut, reorder or split slides." : `Change only slide${target.length === 1 ? "" : "s"} ${target.join(", ")}; each may become 1 or 2 slides. Return every other slide exactly as it is, with its n.`;
+  const user = [`Sources:\n\n${ctx.sourceText}`, "", `Current slides:\n${forModel(slides)}`, "", `Change: ${instruction}`, scope, "Give every existing slide its current n; leave n out for a new slide."].join("\n");
+  try {
+    const revised = await callTool(provider, {
+      system: scriptSystem(ctx, "You revise Yujian's LinkedIn carousel script in English, from the sources you're given, as he asks."),
+      user,
+      tool: REVISE,
+      maxTokens: 8000,
+      failure: "The revision was refused",
+      parse: parseWith(ctx, (raw, next) => (target === "all" ? { ok: true, value: carryKept(slides, raw.map((r) => r.n), next) } : guardTargets(slides, target, raw, carryKept(slides, raw.map((r) => r.n), next)))),
+    });
+    return checkSlides(withCredits(revised, ctx.sources), ctx.passages).map((s, i) => ({ ...s, n: i + 1 }));
+  } catch (err) {
+    if (err instanceof ToolFailedError) throw new RevisionRefusedError(err.message, slides);
+    throw err;
+  }
 }

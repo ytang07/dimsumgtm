@@ -76,6 +76,15 @@ export function getPassages(db: Db, sourceIds: number[]): Passage[] {
     .map((r: any): Passage => ({ id: r.id, sourceId: r.source_id, n: r.n, section: r.section, text: r.text }));
 }
 
+export function getPassage(db: Db, id: number): (Passage & { gloss: string | null }) | undefined {
+  const r = db.prepare("select p.* from studio_passages p join studio_sources s on s.id = p.source_id where s.user_id = 'local' and p.id = ?").get(id) as any;
+  return r ? { id: r.id, sourceId: r.source_id, n: r.n, section: r.section, text: r.text, gloss: r.gloss } : undefined;
+}
+
+export function setGloss(db: Db, id: number, gloss: string): void {
+  db.prepare("update studio_passages set gloss = ? where id = ? and source_id in (select id from studio_sources where user_id = 'local')").run(gloss, id);
+}
+
 export function getImages(db: Db, sourceIds: number[]): SourceImage[] {
   if (!sourceIds.length) return [];
   const marks = sourceIds.map(() => "?").join(",");
