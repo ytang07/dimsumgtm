@@ -1,9 +1,39 @@
-import { useState } from "react";
-import { api, ApiError, PRESET_LABELS, type Output, type PresetId, type Project, type ProjectDetail, type Rule, type Slide } from "../../api";
+import { useState, type ReactNode } from "react";
+import { useCarousel } from "./useCarousel";
+import { api, ApiError, PRESET_FORMATS, PRESET_LABELS, type Output, type PresetId, type Project, type ProjectDetail, type Rule, type Slide } from "../../api";
 import { ErrorNote } from "../common";
 import { PresetPicks } from "./NewProject";
 
 type Busy = { kind: "redo"; n: number } | { kind: "rerender" | "branch" | "finish" } | null;
+
+// One size of the main carousel, in posting order. Script slides get `slideFooter`; the build-up's slides are marked with their diagram.
+export function CarouselStrip({ project, preset, file, children }: { project: ProjectDetail; preset: PresetId; file: (o: Output) => string; children?: (n: number) => ReactNode }) {
+  const entries = useCarousel(project, preset);
+  const byId = new Map(project.outputs.map((o) => [o.id, o]));
+  if (entries === null) return null;
+  return (
+    <div className="stack">
+      <h3>{PRESET_LABELS[preset]}</h3>
+      {entries.length === 0 ? (
+        <p className="faint">Nothing rendered at this size yet. Re-render to make it.</p>
+      ) : (
+        <ol className={`slide-strip ${preset}`}>
+          {entries.map((e) => {
+            const o = byId.get(e.outputId);
+            if (!o) return null;
+            const s = e.kind === "slide" ? project.slides.find((x) => x.n === e.n) : undefined;
+            return (
+              <li key={e.outputId} className={[s?.issues.length ? "has-issues" : "", e.kind === "diagram" ? "diagram-slide" : ""].join(" ").trim() || undefined}>
+                <a href={file(o)} target="_blank" rel="noreferrer"><img src={file(o)} alt={e.kind === "slide" ? `Slide ${e.n}` : `Diagram ${e.diagram}, step ${e.step}`} loading="lazy" /></a>
+                {e.kind === "slide" ? children?.(e.n) : <span className="tag">Diagram {e.diagram} · step {e.step}</span>}
+              </li>
+            );
+          })}
+        </ol>
+      )}
+    </div>
+  );
+}
 
 // Check-in 3 (and a finished project): the rendered slides, files, and what to do next.
 export function ReviewCheckin(props: {
@@ -59,7 +89,7 @@ export function ReviewCheckin(props: {
 
   // The project itself is busy while it animates in the background.
   const locked = busy !== null || project.busy;
-  const pdfs = project.outputs.filter((o) => o.kind === "pdf");
+  const pdfs = project.outputs.filter((o) => o.kind === "pdf" && o.format === "carousel");
   const issues = project.slides.reduce((k, s) => k + s.issues.length, 0);
   const file = (o: Output) => `/api/studio/projects/${project.id}/outputs/${o.id}?v=${o.createdAt}`;
 
@@ -82,51 +112,39 @@ export function ReviewCheckin(props: {
         <a className="button" href={`/api/studio/projects/${project.id}/download`} download>Download all</a>
       </div>
 
-      {project.presets.map((preset) => {
-        const pngs = project.outputs.filter((o) => o.kind === "png" && o.preset === preset).sort((a, b) => (a.slideN ?? 0) - (b.slideN ?? 0));
-        return (
-          <div key={preset} className="stack">
-            <h3>{PRESET_LABELS[preset]}</h3>
-            {pngs.length === 0 ? (
-              <p className="faint">Nothing rendered at this size yet. Re-render to make it.</p>
-            ) : (
-              <ol className={`slide-strip ${preset}`}>
-                {pngs.map((o) => {
-                  const s = project.slides.find((x) => x.n === o.slideN);
-                  const n = o.slideN!;
-                  return (
-                    <li key={o.id} className={s?.issues.length ? "has-issues" : undefined}>
-                      <a href={file(o)} target="_blank" rel="noreferrer"><img src={file(o)} alt={`Slide ${n}`} loading="lazy" /></a>
-                      <div className="row">
-                        <strong>{n}</strong>
-                        {s?.changedInReview && <span className="tag user">Changed in review</span>}
-                      </div>
-                      {s?.issues.map((t, i) => <p key={i} className="problem">{t}</p>)}
-                      {atReview && preset === project.presets[0] && (redo?.n === n ? (
-                        <form
-                          className="stack redo"
-                          onSubmit={(e) => {
-                            e.preventDefault();
-                            void sendRedo(n, redo.text.trim());
-                          }}
-                        >
-                          <textarea rows={3} aria-label={`What to change on slide ${n}`} value={redo.text} disabled={locked} autoFocus onChange={(e) => setRedo({ n, text: e.target.value })} />
-                          <div className="row">
-                            <button type="submit" className="primary" disabled={locked || !redo.text.trim()}>{busy?.kind === "redo" ? "Redoing…" : "Redo slide"}</button>
-                            <button type="button" className="quiet" disabled={locked} onClick={() => setRedo(null)}>Cancel</button>
-                          </div>
-                        </form>
-                      ) : (
-                        <button type="button" className="quiet" disabled={locked} onClick={() => setRedo({ n, text: "" })}>Redo with a comment</button>
-                      ))}
-                    </li>
-                  );
-                })}
-              </ol>
-            )}
-          </div>
-        );
-      })}
+      {project.presets.filter((p) => PRESET_FORMATS[p].includes("carousel")).map((preset) => (
+        <CarouselStrip key={preset} project={project} preset={preset} file={file}>
+          {(n) => {
+            const s = project.slides.find((x) => x.n === n);
+            return (
+              <>
+                <div className="row">
+                  <strong>{n}</strong>
+                  {s?.changedInReview && <span className="tag user">Changed in review</span>}
+                </div>
+                {s?.issues.map((t, i) => <p key={i} className="problem">{t}</p>)}
+                {atReview && preset === project.presets.find((p) => PRESET_FORMATS[p].includes("carousel")) && (redo?.n === n ? (
+                  <form
+                    className="stack redo"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      void sendRedo(n, redo.text.trim());
+                    }}
+                  >
+                    <textarea rows={3} aria-label={`What to change on slide ${n}`} value={redo.text} disabled={locked} autoFocus onChange={(e) => setRedo({ n, text: e.target.value })} />
+                    <div className="row">
+                      <button type="submit" className="primary" disabled={locked || !redo.text.trim()}>{busy?.kind === "redo" ? "Redoing…" : "Redo slide"}</button>
+                      <button type="button" className="quiet" disabled={locked} onClick={() => setRedo(null)}>Cancel</button>
+                    </div>
+                  </form>
+                ) : (
+                  <button type="button" className="quiet" disabled={locked} onClick={() => setRedo({ n, text: "" })}>Redo with a comment</button>
+                ))}
+              </>
+            );
+          }}
+        </CarouselStrip>
+      ))}
       {busy?.kind === "redo" && <p className="faint" role="status">Redoing slide {busy.n} and rendering it again. This can take a minute.</p>}
 
       <div className="stack next-steps">

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { api, ApiError, PRESET_LABELS, type ProjectDetail, type Rule } from "../../api";
 import { ErrorNote } from "../common";
+import { CarouselStrip } from "./ReviewCheckin";
 
 // The optional check-in after the carousel: look it over, then go on to the infographic and diagram, with a comment to steer them.
 export function CarouselCheckin({ project, onSavedRules, onContinued }: { project: ProjectDetail; onSavedRules: (rules: Rule[]) => void; onContinued: () => void }) {
@@ -28,18 +29,9 @@ export function CarouselCheckin({ project, onSavedRules, onContinued }: { projec
       <p className="muted">Look over the carousel. The infographic and diagram are made from it next. You can redo slides once everything is ready.</p>
       <ErrorNote error={error} />
       <div className="row">
-        {project.outputs.filter((o) => o.kind === "pdf").map((o) => <a key={o.id} className="button" href={file(o.id, o.createdAt)} target="_blank" rel="noreferrer">PDF · {PRESET_LABELS[o.preset]}</a>)}
+        {project.outputs.filter((o) => o.kind === "pdf" && o.format === "carousel").map((o) => <a key={o.id} className="button" href={file(o.id, o.createdAt)} target="_blank" rel="noreferrer">PDF · {PRESET_LABELS[o.preset]}</a>)}
       </div>
-      {presets.map((preset) => (
-        <div key={preset} className="stack">
-          <h3>{PRESET_LABELS[preset]}</h3>
-          <ol className={`slide-strip ${preset}`}>
-            {project.outputs.filter((o) => o.kind === "png" && o.preset === preset).sort((a, b) => (a.slideN ?? 0) - (b.slideN ?? 0)).map((o) => (
-              <li key={o.id}><img src={file(o.id, o.createdAt)} alt={`Slide ${o.slideN}`} loading="lazy" /></li>
-            ))}
-          </ol>
-        </div>
-      ))}
+      {presets.map((preset) => <CarouselStrip key={preset} project={project} preset={preset} file={(o) => file(o.id, o.createdAt)} />)}
       <label className="field">
         Anything for the infographic and diagram? (optional)
         <textarea rows={3} value={comment} disabled={busy} placeholder="For example: focus the diagram on the loop" onChange={(e) => setComment(e.target.value)} />

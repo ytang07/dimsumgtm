@@ -85,9 +85,44 @@ function InfographicSection({ project, info, load, act, locked }: Props & { info
 function DiagramCard({ project, d, load, act, locked }: Props & { d: Diagram; act: (fn: () => Promise<void>) => Promise<void>; locked: boolean }) {
   const still = project.outputs.find((o) => o.kind === "diagram-still" && o.diagramN === d.n);
   const atReview = project.state === "review";
+  const mine = project.outputs.filter((o) => o.diagramN === d.n);
+  const sizes = [...new Set(mine.filter((o) => o.kind === "diagram-slide").map((o) => o.preset))];
+  const media = mine.filter((o) => o.kind === "mp4" || o.kind === "gif");
   return (
     <li className="stack panel">
-      <h4>{d.n}. {d.title}</h4>
+      <h4>Diagram post {d.n}: {d.title}{d.n === 1 && d.placeAfter != null ? <span className="tag">Also built into the carousel</span> : null}</h4>
+      <p className="muted">{d.hook}</p>
+      {sizes.map((preset) => {
+        const slides = mine.filter((o) => o.kind === "diagram-slide" && o.preset === preset).sort((a, b) => (a.slideN ?? 0) - (b.slideN ?? 0));
+        const pdf = mine.find((o) => o.kind === "pdf" && o.preset === preset);
+        return (
+          <div key={preset} className="stack">
+            <div className="row">
+              <strong>{PRESET_LABELS[preset]}</strong>
+              {pdf && <a className="button" href={fileUrl(project, pdf)} target="_blank" rel="noreferrer">PDF</a>}
+            </div>
+            <ol className={`slide-strip ${preset}`}>
+              {slides.map((o, i) => (
+                <li key={o.id}>
+                  <a href={fileUrl(project, o)} target="_blank" rel="noreferrer"><img src={fileUrl(project, o)} alt={`Diagram ${d.n} post, slide ${i + 1}`} loading="lazy" /></a>
+                  <span className="faint">{i === 0 ? "Cover" : i === slides.length - 1 ? "Closing" : `Step ${i}`}</span>
+                </li>
+              ))}
+            </ol>
+          </div>
+        );
+      })}
+      {media.length > 0 && (
+        <div className="animation-row">
+          {media.map((o) => (
+            <figure key={o.id}>
+              {o.kind === "mp4" ? <video src={fileUrl(project, o)} controls loop muted playsInline preload="metadata" aria-label={`Diagram ${d.n} video, ${PRESET_LABELS[o.preset]}`} /> : <img src={fileUrl(project, o)} alt={`Diagram ${d.n} GIF`} loading="lazy" />}
+              <figcaption className="row"><strong>{o.kind === "mp4" ? PRESET_LABELS[o.preset] : "GIF"}</strong><a href={fileUrl(project, o)} download>Download</a></figcaption>
+              {o.note && <p className="problem">{o.note}</p>}
+            </figure>
+          ))}
+        </div>
+      )}
       <div className="animation-row">
         {still && (
           <figure>
@@ -118,6 +153,16 @@ function DiagramCard({ project, d, load, act, locked }: Props & { d: Diagram; ac
           </li>
         ))}
       </ol>
+      <div className="stack">
+        <strong>The answer</strong>
+        <span>{d.answer}</span>
+        <Claims
+          claims={[d.answerClaim]}
+          load={load}
+          keepDisabled={locked}
+          onKeep={atReview ? () => void act(async () => void (await api.post(`/api/studio/projects/${project.id}/diagrams/${d.n}/answer/keep`))) : undefined}
+        />
+      </div>
       {atReview && (
         <RedoBox
           label={`What to change on diagram ${d.n}`}
@@ -153,9 +198,10 @@ export function FormatsReview(props: Props) {
   const derive = () => act(async () => void (await api.post(`/api/studio/projects/${project.id}/derive`)));
   const wants = project.formats.infographic || project.formats.diagram;
   const planned = !!project.infographic || project.diagrams.length > 0;
-  const videos = project.outputs.filter((o) => o.format === "diagram" && (o.kind === "mp4" || o.kind === "gif"));
+  // A video of all the diagrams together, from before each diagram got its own.
+  const videos = project.outputs.filter((o) => o.format === "diagram" && o.diagramN == null && (o.kind === "mp4" || o.kind === "gif"));
   const earlier = project.outputs.filter((o) => o.format === "slides");
-  const making = project.busy && !!project.progress && /^(Making the video|Checking the diagrams|Fixing diagram|Rendering the infographic)/.test(project.progress);
+  const making = project.busy && !!project.progress && /^(Making the video|Making diagram post|Checking the diagrams|Fixing diagram|Rendering the infographic|Building the diagram)/.test(project.progress);
   const failed = !project.busy && project.progress?.startsWith("Video failed") ? project.progress : null;
 
   return (
@@ -186,8 +232,10 @@ export function FormatsReview(props: Props) {
 
       {project.diagrams.length > 0 && (
         <section className="stack" aria-labelledby="diagrams">
-          <h3 id="diagrams">Animated diagram</h3>
+          <h3 id="diagrams">Diagram posts and videos</h3>
           {videos.length > 0 && (
+            <details>
+            <summary>Earlier video (all diagrams together)</summary>
             <div className="animation-row">
               {videos.map((o) => (
                 <figure key={o.id}>
@@ -197,6 +245,7 @@ export function FormatsReview(props: Props) {
                 </figure>
               ))}
             </div>
+            </details>
           )}
           <ol className="stack diagrams">
             {project.diagrams.map((d) => <DiagramCard key={d.n} {...props} d={d} act={act} locked={locked} />)}

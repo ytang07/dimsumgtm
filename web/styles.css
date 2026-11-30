@@ -314,6 +314,7 @@ label.button:focus-within { outline: 2px solid var(--focus); outline-offset: 2px
 .slide-strip.landscape li { width: 300px; }
 .slide-strip img { width: 100%; display: block; border-radius: var(--radius-s); border: 1px solid var(--line-soft); background: var(--sunk); }
 .slide-strip li.has-issues img { border-color: var(--warn); }
+.slide-strip li.diagram-slide img { border-color: var(--accent, var(--line-soft)); border-width: 2px; }
 .animation-row { display: flex; flex-wrap: wrap; gap: 18px; align-items: flex-start; }
 .animation-row figure { margin: 0; width: min(320px, 100%); display: flex; flex-direction: column; gap: 6px; }
 .animation-row video, .animation-row img { width: 100%; display: block; border-radius: var(--radius-s); border: 1px solid var(--line-soft); background: var(--sunk); }
