@@ -193,9 +193,19 @@ export async function uploadMedia(file: File): Promise<MediaItem> {
   return data;
 }
 
+// Browsers often leave these blank or send an old-style type; the server also checks the name.
+const MIME_BY_EXT: Record<string, string> = { md: "text/markdown", markdown: "text/markdown", txt: "text/plain", ttf: "font/ttf", otf: "font/otf", woff2: "font/woff2" };
+const UPLOAD_MIMES = ["application/pdf", "text/markdown", "text/plain", "image/png", "image/jpeg", "image/webp", "image/svg+xml", "font/ttf", "font/otf", "font/woff2"];
+
+export function uploadType(file: { name: string; type: string }): string {
+  if (UPLOAD_MIMES.includes(file.type)) return file.type;
+  const ext = /\.([a-z0-9]+)$/i.exec(file.name)?.[1].toLowerCase();
+  return (ext && MIME_BY_EXT[ext]) || file.type || "application/octet-stream";
+}
+
 // Raw-body upload, like media: the file is the body, its name travels in a header.
 export async function uploadFile<T>(url: string, file: File): Promise<T> {
-  const res = await fetch(url, { method: "POST", headers: { "content-type": file.type || "application/octet-stream", "x-file-name": encodeURIComponent(file.name) }, body: file });
+  const res = await fetch(url, { method: "POST", headers: { "content-type": uploadType(file), "x-file-name": encodeURIComponent(file.name) }, body: file });
   const data = await res.json().catch(() => null);
   if (!res.ok) throw new ApiError(data?.error ?? `Upload failed (${res.status})`, res.status, data);
   return data as T;

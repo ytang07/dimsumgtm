@@ -144,6 +144,17 @@ describe("style routes", () => {
     expect((await app.inject({ url: "/api/studio/style" })).json().assets.fonts).toHaveLength(1);
   });
 
+  it("takes a font's type from its file name when the browser sends a generic one", async () => {
+    const { app } = await setup();
+    const ttf = await app.inject({ method: "POST", url: "/api/studio/style/assets?role=font", headers: { "content-type": "application/octet-stream", "x-file-name": "font.ttf" }, payload: Buffer.from("ttfbytes") });
+    expect(ttf.statusCode).toBe(200);
+    expect(ttf.json()).toMatchObject({ mime: "font/ttf", name: "font.ttf" });
+    const otf = await app.inject({ method: "POST", url: "/api/studio/style/assets?role=font", headers: { "content-type": "application/x-font-otf", "x-file-name": "font.otf" }, payload: Buffer.from("otfbytes") });
+    expect(otf.json()).toMatchObject({ mime: "font/otf" });
+    const md = await app.inject({ method: "POST", url: "/api/studio/style/assets?role=font", headers: { "content-type": "application/octet-stream", "x-file-name": "notes.md" }, payload: Buffer.from("x") });
+    expect(md.statusCode).toBe(415);
+  });
+
   it("manages rules over HTTP", async () => {
     const { app } = await setup();
     const r = (await app.inject({ method: "POST", url: "/api/studio/style/rules", payload: { text: "no emoji" } })).json();

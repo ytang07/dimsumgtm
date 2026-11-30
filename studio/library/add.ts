@@ -94,7 +94,8 @@ export function addSource(deps: StudioDeps, input: AddInput, modelId: number | n
   if ("upload" in input) {
     const { bytes, mime, name } = input.upload;
     const created = createSource(deps.db, "file", `file:${sha256(bytes)}`);
-    if (!created.existed) run(deps, created.source.id, () => readUpload(bytes, mime, name), true, modelId);
+    // A PDF is most often someone else's paper; notes and images are usually Yujian's own.
+    if (!created.existed) run(deps, created.source.id, () => readUpload(bytes, mime, name), mime !== "application/pdf", modelId);
     return created;
   }
   const t = urlTarget(input.url);

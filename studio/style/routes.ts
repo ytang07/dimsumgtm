@@ -4,6 +4,7 @@ import { z } from "zod";
 import { getAsset, saveAsset, toPng, UnsupportedImageError, type AssetRole, type AssetRow } from "../assets";
 import { studioPaths } from "../paths";
 import type { StudioDeps } from "../library/add";
+import { fileName, uploadMime } from "../upload";
 import { sampleLogoColors } from "./colors";
 import { addRule, BUILTIN_FONTS, deleteRule, getBrand, getRule, listRules, saveBrand, SettingsPatch, undoRule, updateRule } from "./store";
 
@@ -67,7 +68,8 @@ export async function styleRoutes(app: FastifyInstance, deps: StudioDeps) {
 
   app.post<{ Querystring: { role?: string } }>("/api/studio/style/assets", { bodyLimit: MAX_ASSET }, async (req, reply) => {
     const role = req.query.role;
-    const mime = String(req.headers["content-type"] ?? "").split(";")[0].trim().toLowerCase();
+    const name = fileName(req.headers["x-file-name"]);
+    const mime = uploadMime(req.headers["content-type"], name);
     if (!isRole(role)) return bad(reply, "role must be logo, headshot or font");
     if (!Buffer.isBuffer(req.body) || !(role === "font" ? FONT_TYPES : IMAGE_TYPES).includes(mime)) {
       return reply.code(415).send({ error: role === "font" ? "Upload a TTF, OTF or WOFF2 font." : "Upload a PNG, JPEG, WebP or SVG image." });
@@ -79,15 +81,6 @@ export async function styleRoutes(app: FastifyInstance, deps: StudioDeps) {
       } catch (e) {
         if (e instanceof UnsupportedImageError) return reply.code(415).send({ error: e.message });
         throw e;
-      }
-    }
-    const rawName = req.headers["x-file-name"];
-    let name: string | undefined;
-    if (typeof rawName === "string") {
-      try {
-        name = decodeURIComponent(rawName).slice(0, 200);
-      } catch {
-        name = rawName.slice(0, 200);
       }
     }
     const asset = saveAsset(db, studioPaths(config.studioDir).assets, req.body, mime, role, name);

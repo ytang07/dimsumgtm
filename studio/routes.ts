@@ -9,6 +9,7 @@ import { deleteSource, getImages, getPassage, getPassages, getSource, listSource
 import { studioPaths } from "./paths";
 import { styleRoutes, STYLE_UPLOAD_TYPES } from "./style/routes";
 import type { SourceKind } from "./types";
+import { fileName, LOOSE_TYPES, uploadMime } from "./upload";
 
 export { whenSettled } from "./library/add";
 export type { StudioDeps } from "./library/add";
@@ -24,6 +25,8 @@ export async function studioRoutes(app: FastifyInstance, deps: StudioDeps) {
   // Raw bodies of the accepted types only; anything else gets Fastify's 415.
   app.addContentTypeParser(UPLOAD_TYPES, { parseAs: "buffer", bodyLimit: MAX_UPLOAD }, (_req, body, done) => done(null, body));
   app.addContentTypeParser(STYLE_UPLOAD_TYPES, { parseAs: "buffer", bodyLimit: 20 * 1024 * 1024 }, (_req, body, done) => done(null, body));
+  // Generic types shared by both upload routes; each route's own bodyLimit still applies.
+  app.addContentTypeParser(LOOSE_TYPES, { parseAs: "buffer", bodyLimit: MAX_UPLOAD }, (_req, body, done) => done(null, body));
   await styleRoutes(app, deps);
   await projectRoutes(app, deps);
 
@@ -38,17 +41,9 @@ export async function studioRoutes(app: FastifyInstance, deps: StudioDeps) {
   });
 
   app.post<{ Querystring: { modelId?: string } }>("/api/studio/sources/upload", { bodyLimit: MAX_UPLOAD }, async (req, reply) => {
-    const mime = String(req.headers["content-type"] ?? "").split(";")[0].trim().toLowerCase();
+    const name = fileName(req.headers["x-file-name"]) ?? "upload";
+    const mime = uploadMime(req.headers["content-type"], name);
     if (!UPLOAD_TYPES.includes(mime) || !Buffer.isBuffer(req.body)) return reply.code(415).send({ error: "Upload a PDF, Markdown, plain text, PNG, JPEG or WebP file." });
-    const rawName = req.headers["x-file-name"];
-    let name = "upload";
-    if (typeof rawName === "string") {
-      try {
-        name = decodeURIComponent(rawName).slice(0, 200);
-      } catch {
-        name = rawName.slice(0, 200);
-      }
-    }
     return addSource(deps, { upload: { bytes: req.body, mime, name } }, modelOf(req.query.modelId));
   });
 

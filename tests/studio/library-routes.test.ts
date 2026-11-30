@@ -1,6 +1,7 @@
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { PDFDocument, StandardFonts } from "pdf-lib";
 import sharp from "sharp";
 import { describe, expect, it, vi } from "vitest";
 import { loadConfig } from "../../server/config";
@@ -99,6 +100,31 @@ describe("library routes", () => {
     expect(got).toMatchObject({ status: "ready", kind: "file", mine: true });
     expect((await app.inject({ method: "POST", url: `/api/studio/sources/${source.id}/refresh`, payload: {} })).statusCode).toBe(400);
     expect((await app.inject({ method: "POST", url: "/api/studio/sources/upload", headers, payload: body })).json().existed).toBe(true);
+  });
+
+  it("takes the type from the file name when the browser sends a generic one", async () => {
+    const app = await setupWith({});
+    const body = Buffer.from("# Notes\n\n" + "Generic type, real markdown. ".repeat(40));
+    const up = await app.inject({ method: "POST", url: "/api/studio/sources/upload", headers: { "content-type": "application/octet-stream", "x-file-name": "notes.md" }, payload: body });
+    expect(up.statusCode).toBe(200);
+    await whenSettled(up.json().source.id);
+    expect((await app.inject({ url: `/api/studio/sources/${up.json().source.id}` })).json()).toMatchObject({ status: "ready", title: "Notes" });
+    const x = await app.inject({ method: "POST", url: "/api/studio/sources/upload", headers: { "content-type": "text/x-markdown", "x-file-name": "more.markdown" }, payload: Buffer.from("Some text. ".repeat(40)) });
+    expect(x.statusCode).toBe(200);
+    const zip = await app.inject({ method: "POST", url: "/api/studio/sources/upload", headers: { "content-type": "application/octet-stream", "x-file-name": "archive.zip" }, payload: Buffer.from("x") });
+    expect(zip.statusCode).toBe(415);
+  });
+
+  it("marks an uploaded PDF as not mine, and text as mine", async () => {
+    const doc = await PDFDocument.create();
+    const font = await doc.embedFont(StandardFonts.Helvetica);
+    doc.addPage([600, 800]).drawText("Someone else's paper, uploaded as a PDF.", { x: 50, y: 700, size: 12, font });
+    const app = await setupWith({});
+    const pdf = await app.inject({ method: "POST", url: "/api/studio/sources/upload", headers: { "content-type": "application/pdf", "x-file-name": "paper.pdf" }, payload: Buffer.from(await doc.save()) });
+    const txt = await app.inject({ method: "POST", url: "/api/studio/sources/upload", headers: { "content-type": "text/plain", "x-file-name": "mine.txt" }, payload: Buffer.from("My own notes. ".repeat(40)) });
+    await Promise.all([whenSettled(pdf.json().source.id), whenSettled(txt.json().source.id)]);
+    expect((await app.inject({ url: `/api/studio/sources/${pdf.json().source.id}` })).json()).toMatchObject({ status: "ready", mine: false });
+    expect((await app.inject({ url: `/api/studio/sources/${txt.json().source.id}` })).json()).toMatchObject({ status: "ready", mine: true });
   });
 
   it("refreshes a link source, and returns 409 while it is being read", async () => {
