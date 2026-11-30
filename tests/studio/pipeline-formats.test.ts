@@ -7,11 +7,11 @@ import { describe, expect, it } from "vitest";
 import { loadConfig } from "../../server/config";
 import { openDb } from "../../server/db/client";
 import { MIGRATIONS } from "../../server/db/schema";
-import { getProject, recoverStudio, setState } from "../../studio/create/projects";
+import { getInfographic, getProject, recoverStudio, setState } from "../../studio/create/projects";
 import { whenIdle } from "../../studio/create/runner";
 import { studioRoutes } from "../../studio/routes";
 import { call } from "../helpers/scripted-provider";
-import { revise, setup } from "./helpers";
+import { passageIdsIn, revise, setup } from "./helpers";
 
 const states = (t: Awaited<ReturnType<typeof setup>>) => t.db.prepare("select state from studio_projects where id = ?").pluck().get(t.id);
 
@@ -143,5 +143,29 @@ describe("a phase 2 project", () => {
     const p = (await app.inject({ url: "/api/studio/projects/1" })).json();
     expect(p).toMatchObject({ state: "review", formats: { carousel: true, infographic: false, diagram: true }, derivedStale: false, busy: false });
     expect(p.outputs.map((o: any) => [o.kind, o.format])).toEqual([["mp4", "slides"]]);
+  });
+});
+
+describe("planning the infographic", () => {
+  it("writes the infographic spec from the approved slides when the infographic is wanted", async () => {
+    const t = await setup(
+      {
+        write_infographic: [
+          (req) => {
+            const ids = passageIdsIn(req);
+            const pt = (label: string, text: string) => ({ label, text, claims: [{ text, kind: "fact", passageIds: ids }] });
+            return [call("write_infographic", { title: "Evals, on one page", points: [pt("Errors", "Errors fell 31%."), pt("Scale", "Across 12,000 runs."), pt("Loops", "Evals ran in a loop.")] })];
+          },
+        ],
+      },
+      { formats: { carousel: true, infographic: true, diagram: false } },
+    );
+    delete t.deps.derive;
+    await t.approve();
+    expect(await t.get()).toMatchObject({ state: "review" });
+    const info = getInfographic(t.db, t.id)!;
+    expect(info.title).toBe("Evals, on one page");
+    expect(info.points.flatMap((p) => p.claims.map((c) => c.status))).toEqual(["traced", "traced", "traced"]);
+    expect(info.credits).toBe("Sources: Paper — A");
   });
 });

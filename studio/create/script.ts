@@ -84,12 +84,18 @@ const REVISE = tool("revise_slides", "Return the full revised slide list, every 
 
 const short = (authors: string[]) => (authors.length > 3 ? `${authors.slice(0, 3).join(", ")} et al.` : authors.join(", "));
 
-export function withCredits(slides: Slide[], sources: Source[]): Slide[] {
+// "Sources: …" naming every source that isn't Yujian's own, or null when they all are.
+export function creditsLine(sources: Source[]): string | null {
   const credited = sources.filter((s) => !s.mine).map((s) => (s.authors.length ? `${s.title} — ${short(s.authors)}` : s.title));
+  return credited.length ? `Sources: ${credited.join("; ")}` : null;
+}
+
+export function withCredits(slides: Slide[], sources: Source[]): Slide[] {
+  const credits = creditsLine(sources);
   return slides.map((s) => {
     if (s.layout !== "closing") return s;
     const { credits: _old, ...slots } = s.slots;
-    return { ...s, slots: credited.length ? { ...slots, credits: `Sources: ${credited.join("; ")}` } : slots };
+    return { ...s, slots: credits ? { ...slots, credits } : slots };
   });
 }
 

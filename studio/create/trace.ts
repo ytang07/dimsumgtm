@@ -49,26 +49,35 @@ function reasonFor(claim: Claim, linked: Passage[], slideText: string): string |
 
 const flagged = (text: string, reason: string): Claim => ({ text, kind: "fact", passageIds: [], status: "flagged", reason, keptAt: null });
 
-export function checkSlides(slides: Slide[], passages: Map<number, Passage>): Slide[] {
-  return slides.map((slide) => {
-    const linkedOf = (c: Claim) => c.passageIds.map((id) => passages.get(id)).filter((p): p is Passage => !!p);
-    let claims = slide.claims.map((c): Claim => {
-      if (c.status === "kept") return c;
-      const reason = reasonFor(c, linkedOf(c), slotText(slide.slots));
-      return { ...c, status: reason ? "flagged" : "traced", reason };
-    });
-    if (!claims.length && LAYOUTS[slide.layout]?.factual) claims = [flagged(headingOf(slide), "No source passage")];
-
-    // Numbers in the slide's text must be in a passage that some claim on the slide links.
-    const known = numbersIn([...new Set(slide.claims.flatMap((c) => c.passageIds))].map((id) => passages.get(id)?.text ?? "").join("\n"));
-    const untraced = findUntracedNumbers(slotText(slide.slots), [known]);
-    if (untraced.length) {
-      const reason = `Number not in source: ${untraced[0]}`;
-      const i = claims.findIndex((c) => c.status !== "kept");
-      if (i >= 0) {
-        if (claims[i].status !== "flagged") claims[i] = { ...claims[i], status: "flagged", reason };
-      } else if (!claims.length) claims = [flagged(headingOf(slide), reason)];
-    }
-    return { ...slide, claims };
+/**
+ * Traces the claims behind one piece of text (a slide, an infographic point): each claim against its passages, then every number
+ * in the text against the passages the claims link. `fallback` names the piece when a factual piece has no claim at all.
+ */
+export function traceClaims(claims: Claim[], text: string, passages: Map<number, Passage>, fallback: string | null): Claim[] {
+  const linkedOf = (c: Claim) => c.passageIds.map((id) => passages.get(id)).filter((p): p is Passage => !!p);
+  let out = claims.map((c): Claim => {
+    if (c.status === "kept") return c;
+    const reason = reasonFor(c, linkedOf(c), text);
+    return { ...c, status: reason ? "flagged" : "traced", reason };
   });
+  if (!out.length && fallback != null) out = [flagged(fallback, "No source passage")];
+
+  // Numbers in the text must be in a passage that some claim links.
+  const known = numbersIn([...new Set(claims.flatMap((c) => c.passageIds))].map((id) => passages.get(id)?.text ?? "").join("\n"));
+  const untraced = findUntracedNumbers(text, [known]);
+  if (untraced.length) {
+    const reason = `Number not in source: ${untraced[0]}`;
+    const i = out.findIndex((c) => c.status !== "kept");
+    if (i >= 0) {
+      if (out[i].status !== "flagged") out[i] = { ...out[i], status: "flagged", reason };
+    } else if (!out.length) out = [flagged(fallback ?? text.slice(0, 60), reason)];
+  }
+  return out;
+}
+
+export function checkSlides(slides: Slide[], passages: Map<number, Passage>): Slide[] {
+  return slides.map((slide) => ({
+    ...slide,
+    claims: traceClaims(slide.claims, slotText(slide.slots), passages, LAYOUTS[slide.layout]?.factual ? headingOf(slide) : null),
+  }));
 }
