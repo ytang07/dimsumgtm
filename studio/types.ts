@@ -7,7 +7,22 @@ export interface ReadResult { kind: SourceKind; origin: string; title: string; a
 export type LayoutId = "cover" | "point" | "list" | "stat" | "quote" | "figure" | "comparison" | "closing";
 export interface Claim { text: string; kind: "fact" | "comparison" | "quote"; passageIds: number[]; status: "traced" | "flagged" | "kept"; reason: string | null; keptAt: number | null }
 export interface Slide { n: number; layout: LayoutId; slots: Record<string, unknown>; figureImageId: number | null; take: string | null; claims: Claim[]; issues: string[]; changedInReview: boolean }
-export type ProjectState = "reading" | "angles" | "scripting" | "script" | "rendering" | "review" | "done" | "failed";
+export type ProjectState = "reading" | "angles" | "scripting" | "script" | "rendering" | "carousel" | "deriving" | "producing" | "review" | "done" | "failed";
 export interface Angle { hook: string; audience: string; argument: string; slideCount: number }
-export interface Project { id: number; title: string; modelId: number; presets: PresetId[]; sourceIds: number[]; state: ProjectState; failedFrom: ProjectState | null; error: string | null; progress: string | null; angles: Angle[]; contextNote: string | null; chosenAngle: Angle | null; usage: { inputTokens: number; outputTokens: number }; animate: boolean; createdAt: number; updatedAt: number }
-export type PresetId = "carousel-4x5" | "square" | "landscape";
+export interface Project { id: number; title: string; modelId: number; presets: PresetId[]; sourceIds: number[]; state: ProjectState; failedFrom: ProjectState | null; error: string | null; progress: string | null; angles: Angle[]; contextNote: string | null; chosenAngle: Angle | null; usage: { inputTokens: number; outputTokens: number }; formats: Record<Format, boolean>; pauseAfterCarousel: boolean; derivedStale: boolean; diagramNote: string | null; animate: boolean; createdAt: number; updatedAt: number }
+export type PresetId = "carousel-4x5" | "carousel-3x4" | "shorts-9x16" | "square" | "landscape";
+export type Format = "carousel" | "infographic" | "diagram";
+export const FORMATS: Format[] = ["carousel", "infographic", "diagram"];
+
+// The one-page infographic: 3 points in one column or 4 in a 2×2 grid.
+export interface InfoPoint { label: string; text: string; claims: Claim[] }
+export interface Infographic { title: string; subtitle: string | null; points: InfoPoint[]; stat: { value: string; label: string; claims: Claim[] } | null; take: string | null; credits: string | null; issues: string[] }
+
+// A diagram to animate: redrawn from a source figure (sourceImageId) or an invented flow (null).
+export type NodeKind = "input" | "process" | "model" | "tool" | "store" | "output" | "actor" | "decision";
+export const NODE_KINDS: NodeKind[] = ["input", "process", "model", "tool", "store", "output", "actor", "decision"];
+export interface DNode { id: string; label: string; kind: NodeKind; group: string | null; passageIds: number[] }
+export interface DEdge { from: string; to: string; label: string | null }
+export interface DGroup { id: string; label: string }
+export interface DStep { nodeIds: string[]; edgeIds: number[]; caption: string; claim: Claim }
+export interface Diagram { n: number; title: string; sourceImageId: number | null; nodes: DNode[]; edges: DEdge[]; groups: DGroup[]; steps: DStep[]; issues: string[] }

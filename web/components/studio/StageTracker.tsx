@@ -1,6 +1,6 @@
 import type { ProjectState } from "../../api";
 
-const STAGES = ["Reading", "Angles", "Script", "Render", "Review"] as const;
+const STAGES = ["Reading", "Angles", "Script", "Carousel", "Infographic and diagrams", "Review"] as const;
 // Where each state sits on the tracker, and whether it's the studio working or waiting on you.
 const AT: Record<Exclude<ProjectState, "failed">, { i: number; working: boolean }> = {
   reading: { i: 0, working: true },
@@ -8,8 +8,11 @@ const AT: Record<Exclude<ProjectState, "failed">, { i: number; working: boolean 
   scripting: { i: 2, working: true },
   script: { i: 2, working: false },
   rendering: { i: 3, working: true },
-  review: { i: 4, working: false },
-  done: { i: 5, working: false },
+  carousel: { i: 3, working: false },
+  deriving: { i: 4, working: true },
+  producing: { i: 4, working: true },
+  review: { i: 5, working: false },
+  done: { i: 6, working: false },
 };
 
 export function StageTracker({ state, failedFrom }: { state: ProjectState; failedFrom: ProjectState | null }) {

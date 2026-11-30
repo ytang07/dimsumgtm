@@ -5,9 +5,9 @@ import { now } from "../../server/db/client";
 import type { StudioDeps } from "../library/add";
 import { applyExtracted, extractRules } from "../style/rules";
 import { listRules, type Rule } from "../style/store";
-import type { PresetId, Project, ProjectState, Slide } from "../types";
+import { FORMATS, type Format, type PresetId, type Project, type ProjectState, type Slide } from "../types";
 import { PRESETS } from "./presets";
-import { addCheckin, createProject, getOutputFiles, getOutputs, getProject, getSlides, listProjects, ProjectInputError, saveSlides, setAnimate, setChosenAngle, setPresets, setState, type Output } from "./projects";
+import { addCheckin, checkFormats, createProject, getOutputFiles, getOutputs, getProject, getSlides, listProjects, ProjectInputError, saveSlides, setAnimate, setChosenAngle, setPresets, setState, type Output } from "./projects";
 import { animateProject, BusyError, exclusive, isBusy, redoSlide, runStage, schedulePreviews, scriptCtx, startAnimation, trackedProvider, type Stage, type StageOpts } from "./runner";
 import { carryKept, reviseSlides, SlidesInput, toSlides, withCredits } from "./script";
 import { zodProblem } from "./tool";
@@ -16,7 +16,7 @@ import { checkSlides, headingOf } from "./trace";
 const BUSY = "This project is already working on a step.";
 
 // Stages run in the background; their failures are stored on the project.
-const MIME: Record<Output["kind"], string> = { png: "image/png", preview: "image/png", pdf: "application/pdf", mp4: "video/mp4", gif: "image/gif" };
+const MIME: Record<Output["kind"], string> = { png: "image/png", preview: "image/png", pdf: "application/pdf", mp4: "video/mp4", gif: "image/gif", infographic: "image/png", "diagram-still": "image/png" };
 
 const start = (deps: StudioDeps, id: number, stage: Stage, opts?: StageOpts) => void runStage(deps, id, stage, opts).catch(() => {});
 
@@ -37,15 +37,19 @@ const plural = (k: number) => `${k} claim${k === 1 ? " is" : "s are"}`;
 export async function projectRoutes(app: FastifyInstance, deps: StudioDeps) {
   const { db } = deps;
 
-  app.post<{ Body: { title?: string; sourceIds?: unknown; modelId?: unknown; presets?: unknown; animate?: unknown } }>("/api/studio/projects", async (req, reply) => {
+  app.post<{ Body: { title?: string; sourceIds?: unknown; modelId?: unknown; presets?: unknown; animate?: unknown; formats?: unknown; pauseAfterCarousel?: unknown } }>("/api/studio/projects", async (req, reply) => {
     const b = req.body ?? {};
     const sourceIds = Array.isArray(b.sourceIds) ? b.sourceIds.map(Number).filter(Number.isFinite) : [];
     const modelId = Number(b.modelId);
     if (!Number.isFinite(modelId)) return reply.code(400).send({ error: "Pick a model." });
     if (b.presets !== undefined && !Array.isArray(b.presets)) return reply.code(400).send({ error: "presets must be a list" });
     if (b.animate !== undefined && typeof b.animate !== "boolean") return reply.code(400).send({ error: "animate must be true or false" });
+    const formats = b.formats;
+    if (formats !== undefined && (typeof formats !== "object" || formats === null || Object.entries(formats).some(([k, v]) => !(FORMATS as string[]).includes(k) || typeof v !== "boolean")))
+      return reply.code(400).send({ error: "formats must map carousel, infographic and diagram to true or false" });
+    if (b.pauseAfterCarousel !== undefined && typeof b.pauseAfterCarousel !== "boolean") return reply.code(400).send({ error: "pauseAfterCarousel must be true or false" });
     try {
-      const project = createProject(db, { title: typeof b.title === "string" ? b.title : undefined, sourceIds, modelId, presets: b.presets as PresetId[] | undefined, animate: b.animate });
+      const project = createProject(db, { title: typeof b.title === "string" ? b.title : undefined, sourceIds, modelId, presets: b.presets as PresetId[] | undefined, animate: b.animate, formats: formats as Partial<Record<Format, boolean>> | undefined, pauseAfterCarousel: b.pauseAfterCarousel });
       start(deps, project.id, "angles");
       return project;
     } catch (err) {
@@ -232,7 +236,14 @@ export async function projectRoutes(app: FastifyInstance, deps: StudioDeps) {
       if (!Array.isArray(presets) || !presets.length) return reply.code(400).send({ error: "Pick at least one preset." });
       const bad = presets.find((p) => typeof p !== "string" || !(p in PRESETS));
       if (bad !== undefined) return reply.code(400).send({ error: `Unknown preset "${String(bad)}".` });
-      setPresets(db, project.id, [...new Set(presets as PresetId[])]);
+      const next = [...new Set(presets as PresetId[])];
+      try {
+        checkFormats(project.formats, next);
+      } catch (err) {
+        if (err instanceof ProjectInputError) return reply.code(400).send({ error: err.message });
+        throw err;
+      }
+      setPresets(db, project.id, next);
     }
     start(deps, project.id, "render");
     return getProject(db, project.id);
@@ -250,7 +261,7 @@ export async function projectRoutes(app: FastifyInstance, deps: StudioDeps) {
     const project = getProject(db, Number(req.params.id));
     if (!project) return reply.code(404).send({ error: "Not found" });
     try {
-      const branch = createProject(db, { title: `${project.title} (branch)`, sourceIds: project.sourceIds, modelId: project.modelId, presets: project.presets, animate: project.animate });
+      const branch = createProject(db, { title: `${project.title} (branch)`, sourceIds: project.sourceIds, modelId: project.modelId, presets: project.presets, formats: project.formats, pauseAfterCarousel: project.pauseAfterCarousel });
       start(deps, branch.id, "angles");
       return branch;
     } catch (err) {

@@ -11,7 +11,7 @@ import { getBrand, listRules } from "../style/store";
 import type { Angle, PresetId, Project, ProjectState, Slide, Source } from "../types";
 import { proposeAngles } from "./angles";
 import { buildSourceContext } from "./context";
-import { PRESETS } from "./presets";
+import { PRESETS, presetsFor } from "./presets";
 import { addUsage, getOutputFiles, getProject, getSlides, saveSlides, setProgress, setState } from "./projects";
 import type { FitReport, RenderedSlide, RenderInput } from "./render";
 import { CHECK_SOURCE, deterministicIssues, reportOnly, reviewSlides, type Problem } from "./review";
@@ -104,6 +104,10 @@ async function script(deps: StudioDeps, project: Project, opts: StageOpts) {
   schedulePreviews(deps, project.id);
 }
 
+// The sizes the carousel renders at; previews use the first, or 4:5 when the carousel isn't rendered.
+const carouselPresets = (project: Project): PresetId[] => presetsFor(project.presets, "carousel");
+const previewPreset = (project: Project): PresetId => carouselPresets(project)[0] ?? "carousel-4x5";
+
 // Rough previews of the project's first preset. They're optional: a failure is noted in progress and the project stays at check-in 2.
 export async function renderPreviews(deps: StudioDeps, projectId: number): Promise<void> {
   const { db } = deps;
@@ -113,11 +117,11 @@ export async function renderPreviews(deps: StudioDeps, projectId: number): Promi
     const outDir = join(studioPaths(deps.config.studioDir).projects, String(projectId), "previews");
     mkdirSync(outDir, { recursive: true });
     const render = deps.render ?? (await import("./render")).renderSlides;
-    const done = await render({ slides: getSlides(db, projectId), kit: getBrand(db).kit, preset: project.presets[0], outDir, scale: 0.4, ...resolvers(db) });
+    const done = await render({ slides: getSlides(db, projectId), kit: getBrand(db).kit, preset: previewPreset(project), outDir, scale: 0.4, ...resolvers(db) });
     db.transaction(() => {
       db.prepare("delete from studio_outputs where project_id = ? and kind = 'preview'").run(projectId);
       const add = db.prepare("insert into studio_outputs (project_id, preset, kind, slide_n, path, created_at) values (?, ?, 'preview', ?, ?, ?)");
-      done.forEach((r) => add.run(projectId, project.presets[0], r.n, r.path, now()));
+      done.forEach((r) => add.run(projectId, previewPreset(project), r.n, r.path, now()));
     })();
     const keep = new Set(done.map((r) => r.path));
     for (const f of readdirSync(outDir)) if (!keep.has(join(outDir, f))) rmSync(join(outDir, f), { force: true });
@@ -182,7 +186,7 @@ async function renderInto(deps: StudioDeps, staging: string, slides: Slide[], re
 }
 
 function renderedFromOutputs(db: Db, project: Project): Rendered {
-  const rendered: Rendered = new Map(project.presets.map((p) => [p, new Map()]));
+  const rendered: Rendered = new Map(carouselPresets(project).map((p) => [p, new Map()]));
   for (const o of getOutputFiles(db, project.id)) if (o.kind === "png" && o.slideN != null) rendered.get(o.preset)?.set(o.slideN, { n: o.slideN, path: o.path, fit: NO_FIT });
   return rendered;
 }
@@ -213,7 +217,7 @@ async function writeOutputs(deps: StudioDeps, projectId: number, slideCount: num
   }
   db.transaction(() => {
     db.prepare("delete from studio_outputs where project_id = ? and kind in ('png', 'pdf')").run(projectId);
-    const add = db.prepare("insert into studio_outputs (project_id, preset, kind, slide_n, path, created_at) values (?, ?, ?, ?, ?, ?)");
+    const add = db.prepare("insert into studio_outputs (project_id, preset, kind, format, slide_n, path, created_at) values (?, ?, ?, 'carousel', ?, ?, ?)");
     rows.forEach((r) => add.run(projectId, r.preset, r.kind, r.n, r.path, now()));
   })();
   const keep = new Set([...rows.map((r) => r.path), ...animationPaths(db, projectId)]);
@@ -258,7 +262,7 @@ export async function animateProject(deps: StudioDeps, projectId: number): Promi
       const files = { mp4: join(dir, basename(made.mp4)), gif: join(dir, basename(made.gif)) };
       renameSync(made.mp4, files.mp4);
       renameSync(made.gif, files.gif);
-      const add = db.prepare("insert into studio_outputs (project_id, preset, kind, slide_n, path, note, created_at) values (?, ?, ?, null, ?, ?, ?)");
+      const add = db.prepare("insert into studio_outputs (project_id, preset, kind, format, slide_n, path, note, created_at) values (?, ?, ?, 'slides', null, ?, ?, ?)");
       db.transaction(() => {
         add.run(projectId, preset, "mp4", files.mp4, null, now());
         add.run(projectId, preset, "gif", files.gif, made.gifNote, now());
@@ -312,7 +316,7 @@ async function render(deps: StudioDeps, project: Project, _opts: StageOpts) {
   const ctx = scriptCtx(db, project);
   await withStaging(deps, id, async (staging) => {
     let slides = saveSlides(db, id, getSlides(db, id).map((s) => ({ ...s, issues: [], changedInReview: false })));
-    const rendered: Rendered = new Map(project.presets.map((p) => [p, new Map()]));
+    const rendered: Rendered = new Map(carouselPresets(project).map((p) => [p, new Map()]));
     await renderInto(deps, staging, slides, rendered, null);
     setProgress(db, id, "Checking the slides");
     let problems = await reviewAll(deps, provider, vision, slides, rendered);

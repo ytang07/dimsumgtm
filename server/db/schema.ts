@@ -240,4 +240,22 @@ export const MIGRATIONS: string[] = [
   alter table studio_outputs_new rename to studio_outputs;
   alter table studio_projects add column animate integer not null default 1;
   `,
+  `
+  alter table studio_projects add column formats text;
+  alter table studio_projects add column pause_after_carousel integer not null default 0;
+  alter table studio_projects add column derived_stale integer not null default 0;
+  alter table studio_projects add column infographic text;
+  alter table studio_projects add column diagram_note text;
+  update studio_projects set formats = json_object('carousel', json('true'), 'infographic', json('false'), 'diagram', json(case when animate = 1 then 'true' else 'false' end));
+  create table if not exists studio_diagrams (id integer primary key, project_id integer not null references studio_projects(id) on delete cascade, n integer not null,
+    spec text not null, source_image_id integer, issues text not null default '[]');
+  create table studio_outputs_new (id integer primary key, project_id integer not null references studio_projects(id) on delete cascade, preset text not null,
+    kind text not null check (kind in ('png','pdf','preview','mp4','gif','infographic','diagram-still')), format text, slide_n integer, path text not null, note text, created_at integer not null);
+  insert into studio_outputs_new (id, project_id, preset, kind, format, slide_n, path, note, created_at)
+    select id, project_id, preset, kind, case when kind in ('mp4','gif') then 'slides' when kind in ('png','pdf') then 'carousel' else null end, slide_n, path, note, created_at from studio_outputs;
+  drop table studio_outputs;
+  alter table studio_outputs_new rename to studio_outputs;
+  update studio_brand set settings = json_set(settings, '$.defaultPresets', json('["carousel-4x5","carousel-3x4","shorts-9x16"]'))
+    where json_extract(settings, '$.defaultPresets') = '["carousel-4x5"]';
+  `,
 ];

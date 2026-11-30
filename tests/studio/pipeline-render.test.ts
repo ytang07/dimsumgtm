@@ -100,7 +100,7 @@ function stubAnimate() {
   return { animate, calls, fail };
 }
 
-async function setup(queues: Record<string, Reply[]>, opts: { fit?: FitFn; presets?: PresetId[]; vision?: boolean; animate?: boolean } = {}) {
+async function setup(queues: Record<string, Reply[]>, opts: { fit?: FitFn; presets?: PresetId[]; vision?: boolean; animate?: boolean; formats?: Record<string, boolean> } = {}) {
   const db = tempDb();
   const config = loadConfig({ AGENT_HUB_HOME: mkdtempSync(join(tmpdir(), "ah-")) });
   const model = createModel(db, { name: "M", provider: "anthropic", model: "m", ...(opts.vision === false && { caps: { tools: true, vision: false, computerUse: false } }) });
@@ -115,7 +115,7 @@ async function setup(queues: Record<string, Reply[]>, opts: { fit?: FitFn; prese
     kind: "arxiv", origin: source.origin, title: "Paper", authors: ["A"], publishedAt: null,
     paragraphs: [{ section: null, text: pad("Errors fell 31% across 12,000 runs.") }, { section: null, text: pad("We ran evals in a loop.") }], images: [],
   }, false);
-  const id = (await app.inject({ method: "POST", url: "/api/studio/projects", payload: { title: "Evals: a field guide!", sourceIds: [source.id], modelId: model.id, presets: opts.presets, animate: opts.animate } })).json().id;
+  const id = (await app.inject({ method: "POST", url: "/api/studio/projects", payload: { title: "Evals: a field guide!", sourceIds: [source.id], modelId: model.id, presets: opts.presets ?? ["carousel-4x5"], animate: opts.animate, formats: opts.formats } })).json().id;
   await whenIdle(id);
   await app.inject({ method: "POST", url: `/api/studio/projects/${id}/angles`, payload: { pick: 0 } });
   await whenIdle(id);
@@ -307,18 +307,18 @@ describe("render, self-review and check-in 3", () => {
   });
 
   it("branches into a new project with the same sources, model and presets", async () => {
-    const t = await setup({}, { presets: ["square"] });
+    const t = await setup({}, { presets: ["square"], formats: { carousel: true, infographic: false, diagram: false } });
     await t.approve();
     const res = await t.post("/branch");
     expect(res.statusCode).toBe(200);
     const b = res.json();
-    expect(b).toMatchObject({ title: "Evals: a field guide! (branch)", sourceIds: [t.source.id], modelId: t.model.id, presets: ["square"], state: "reading" });
+    expect(b).toMatchObject({ title: "Evals: a field guide! (branch)", sourceIds: [t.source.id], modelId: t.model.id, presets: ["square"], formats: { carousel: true, infographic: false, diagram: false }, state: "reading" });
     await whenIdle(b.id);
     expect(getProject(t.db, b.id)!.state).toBe("angles");
   });
 
   it("re-renders on request and finishes", async () => {
-    const t = await setup({});
+    const t = await setup({}, { formats: { carousel: true, infographic: false, diagram: false } });
     await t.approve();
     expect((await t.post("/rerender", { presets: ["square"] })).statusCode).toBe(200);
     await whenIdle(t.id);
@@ -526,5 +526,15 @@ describe("reviewSlides", () => {
     expect(images).toHaveLength(4);
     const meta = await sharp(Buffer.from((images[0] as any).base64, "base64")).metadata();
     expect(meta.width).toBe(540);
+  });
+});
+
+describe("re-rendering at other sizes", () => {
+  it("refuses sizes that leave a ticked format with nothing to render at", async () => {
+    const t = await setup({});
+    await t.approve();
+    const res = await t.post("/rerender", { presets: ["square"] });
+    expect(res.statusCode).toBe(400);
+    expect(res.json().error).toBe("Infographic needs a size that serves it.");
   });
 });

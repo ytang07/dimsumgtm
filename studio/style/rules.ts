@@ -32,7 +32,7 @@ const TOOL = {
         properties: {
           maxWordsPerSlide: { type: "number" },
           slideCount: { type: "object", properties: { min: { type: "number" }, max: { type: "number" } }, required: ["min", "max"] },
-          defaultPresets: { type: "array", items: { type: "string", enum: ["carousel-4x5", "square", "landscape"] } },
+          defaultPresets: { type: "array", items: { type: "string", enum: ["carousel-4x5", "carousel-3x4", "shorts-9x16", "square", "landscape"] } },
           motion: {
             type: "object",
             description: "Only the animation fields the rule changes.",

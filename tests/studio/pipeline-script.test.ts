@@ -56,7 +56,7 @@ describe("studio pipeline: angles and script", () => {
     const res = await create();
     expect(res.statusCode).toBe(200);
     const id = res.json().id;
-    expect(res.json()).toMatchObject({ title: "Paper", state: "reading", presets: ["carousel-4x5"] });
+    expect(res.json()).toMatchObject({ title: "Paper", state: "reading", presets: ["carousel-4x5", "carousel-3x4", "shorts-9x16"], formats: { carousel: true, infographic: true, diagram: true } });
     await whenIdle(id);
     const p = (await app.inject({ url: `/api/studio/projects/${id}` })).json();
     expect(p.state).toBe("angles");

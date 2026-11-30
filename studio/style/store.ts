@@ -32,7 +32,7 @@ export const DEFAULT_KIT: BrandKit = {
   placement: { logo: "cover-closing", headshot: "cover-closing", handle: "cover-closing" },
   colorsSampled: false,
 };
-export const DEFAULT_SETTINGS: StudioSettings = { maxWordsPerSlide: 30, slideCount: { min: 5, max: 10 }, defaultPresets: ["carousel-4x5"], motion: DEFAULT_MOTION };
+export const DEFAULT_SETTINGS: StudioSettings = { maxWordsPerSlide: 30, slideCount: { min: 5, max: 10 }, defaultPresets: ["carousel-4x5", "carousel-3x4", "shorts-9x16"], motion: DEFAULT_MOTION };
 
 const mergeKit = (base: BrandKit, p: Partial<BrandKit>): BrandKit => ({
   ...base,
@@ -104,7 +104,7 @@ export const SettingsPatch = z
   .object({
     maxWordsPerSlide: z.number().int().min(5).max(200),
     slideCount: z.object({ min: z.number().int().min(1).max(30), max: z.number().int().min(1).max(30) }).refine((s) => s.min <= s.max, "slideCount.min must not exceed max"),
-    defaultPresets: z.array(z.enum(["carousel-4x5", "square", "landscape"])).min(1),
+    defaultPresets: z.array(z.enum(["carousel-4x5", "carousel-3x4", "shorts-9x16", "square", "landscape"])).min(1),
     motion: z.object({ speed: z.enum(MOTION_SPEEDS), entrance: z.enum(MOTION_ENTRANCES), transition: z.enum(MOTION_TRANSITIONS), emphasis: z.boolean() }).partial().strict(),
   })
   .partial()

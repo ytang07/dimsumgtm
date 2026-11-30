@@ -1,12 +1,12 @@
 import { useState } from "react";
-import { api, type Motion, type PresetId, type StyleSnapshot } from "../../api";
+import { api, PRESET_IDS, PRESET_LABELS, type Motion, type PresetId, type StyleSnapshot } from "../../api";
 import { ErrorNote, useFlash } from "../common";
 
 const SPEEDS: [Motion["speed"], string][] = [["slow", "Slow"], ["normal", "Normal"], ["fast", "Fast"]];
 const ENTRANCES: [Motion["entrance"], string][] = [["rise", "Rise and fade in"], ["fade", "Fade in"], ["none", "No entrance"]];
 const TRANSITIONS: [Motion["transition"], string][] = [["fade", "Fade"], ["slide", "Slide"], ["none", "Cut"]];
 
-const PRESETS: [PresetId, string][] = [["carousel-4x5", "Carousel (4:5)"], ["square", "Square"], ["landscape", "Landscape"]];
+const PRESETS = PRESET_IDS.map((id): [PresetId, string] => [id, PRESET_LABELS[id]]);
 
 export function StyleSettings({ style, reload }: { style: StyleSnapshot; reload: () => Promise<void> }) {
   const [words, setWords] = useState(String(style.settings.maxWordsPerSlide));

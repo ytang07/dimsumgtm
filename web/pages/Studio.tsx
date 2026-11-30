@@ -9,12 +9,18 @@ export const STATE_LABELS: Record<ProjectState, string> = {
   angles: "Check-in 1 · pick an angle",
   scripting: "Writing the script",
   script: "Check-in 2 · review the script",
-  rendering: "Rendering",
-  review: "Check-in 3 · review the slides",
+  rendering: "Rendering the carousel",
+  carousel: "Check-in · the finished carousel",
+  deriving: "Planning the infographic and diagrams",
+  producing: "Making the infographic and video",
+  review: "Check-in 3 · review everything",
   done: "Done",
   failed: "Failed",
 };
-const DOT: Record<ProjectState, string> = { reading: "running", scripting: "running", rendering: "running", angles: "signed_out", script: "signed_out", review: "signed_out", done: "done", failed: "failed" };
+const DOT: Record<ProjectState, string> = {
+  reading: "running", scripting: "running", rendering: "running", deriving: "running", producing: "running",
+  angles: "signed_out", script: "signed_out", carousel: "signed_out", review: "signed_out", done: "done", failed: "failed",
+};
 
 export function Studio() {
   const projects = useApi<Project[]>("/api/studio/projects");
@@ -26,7 +32,7 @@ export function Studio() {
         title="Studio"
         actions={!creating && <button type="button" className="primary" onClick={() => setCreating(true)}>New project</button>}
       >
-        Turn sources from your library into a carousel. You check in three times: the angle, the script, and the finished slides.
+        Turn sources from your library into a carousel, a one-page infographic and an animated diagram. You check in on the angle, the script, and the finished pieces.
       </PageHead>
       <ErrorNote error={projects.error} />
       {creating && <NewProject onCancel={() => setCreating(false)} />}

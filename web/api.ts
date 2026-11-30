@@ -232,7 +232,9 @@ export interface Passage { id: number; sourceId: number; n: number; section: str
 export interface SourceImage { id: number; sourceId: number; n: number; width: number; height: number; caption: string | null; description: string | null; slideWorthy: boolean }
 export interface SourceDetail extends Source { passages: Passage[]; images: SourceImage[] }
 
-export type PresetId = "carousel-4x5" | "square" | "landscape";
+export type PresetId = "carousel-4x5" | "carousel-3x4" | "shorts-9x16" | "square" | "landscape";
+export type Format = "carousel" | "infographic" | "diagram";
+export const FORMAT_LABELS: Record<Format, string> = { carousel: "Carousel", infographic: "Infographic", diagram: "Animated diagram" };
 export type ColorRole = "primary" | "accent" | "surface" | "text" | "muted";
 export const COLOR_ROLES: ColorRole[] = ["primary", "accent", "surface", "text", "muted"];
 export const BUILTIN_FONTS = ["Inter", "Poppins", "Space Grotesk", "DM Serif Display", "Source Serif 4"] as const;
@@ -259,13 +261,27 @@ export interface StyleSnapshot {
 }
 
 // Studio projects: mirrors studio/types.ts and studio/create/projects.ts.
-export const PRESET_LABELS: Record<PresetId, string> = { "carousel-4x5": "Carousel 4:5", square: "Square", landscape: "Landscape" };
+export const PRESET_LABELS: Record<PresetId, string> = {
+  "carousel-4x5": "4:5 · Instagram, LinkedIn",
+  "carousel-3x4": "3:4 · RedNote",
+  "shorts-9x16": "9:16 · YouTube Shorts",
+  square: "Square",
+  landscape: "Landscape",
+};
+// Mirrors studio/create/presets.ts.
+export const PRESET_FORMATS: Record<PresetId, Format[]> = {
+  "carousel-4x5": ["carousel", "infographic", "diagram"],
+  "carousel-3x4": ["carousel", "infographic", "diagram"],
+  "shorts-9x16": ["diagram"],
+  square: ["carousel"],
+  landscape: ["carousel"],
+};
 export const PRESET_IDS = Object.keys(PRESET_LABELS) as PresetId[];
 export type LayoutId = "cover" | "point" | "list" | "stat" | "quote" | "figure" | "comparison" | "closing";
 export type ClaimStatus = "traced" | "flagged" | "kept";
 export interface Claim { text: string; kind: "fact" | "comparison" | "quote"; passageIds: number[]; status: ClaimStatus; reason: string | null; keptAt: number | null }
 export interface Slide { n: number; layout: LayoutId; slots: Record<string, unknown>; figureImageId: number | null; take: string | null; claims: Claim[]; issues: string[]; changedInReview: boolean }
-export type ProjectState = "reading" | "angles" | "scripting" | "script" | "rendering" | "review" | "done" | "failed";
+export type ProjectState = "reading" | "angles" | "scripting" | "script" | "rendering" | "carousel" | "deriving" | "producing" | "review" | "done" | "failed";
 export interface Angle { hook: string; audience: string; argument: string; slideCount: number }
 export interface Project {
   id: number;
@@ -281,13 +297,17 @@ export interface Project {
   contextNote: string | null;
   chosenAngle: Angle | null;
   usage: { inputTokens: number; outputTokens: number };
+  formats: Record<Format, boolean>;
+  pauseAfterCarousel: boolean;
+  derivedStale: boolean;
+  diagramNote: string | null;
   animate: boolean;
   createdAt: number;
   updatedAt: number;
 }
-export interface Output { id: number; preset: PresetId; kind: "png" | "pdf" | "preview" | "mp4" | "gif"; slideN: number | null; note: string | null; createdAt: number }
+export interface Output { id: number; preset: PresetId; kind: "png" | "pdf" | "preview" | "mp4" | "gif" | "infographic" | "diagram-still"; format: Format | "slides" | null; slideN: number | null; note: string | null; createdAt: number }
 export interface ProjectDetail extends Project { busy: boolean; slides: Slide[]; outputs: Output[] }
 export interface GlossedPassage extends Passage { gloss: string | null }
 // What the editor sends back: `n` is the slide's number before the edit, null for a new slide.
 export interface SlideEdit { n: number | null; layout: LayoutId; slots: Record<string, unknown>; figureImageId: number | null; take: string | null; claims: Pick<Claim, "text" | "kind" | "passageIds">[] }
-export const WORKING_STATES: ProjectState[] = ["reading", "scripting", "rendering"];
+export const WORKING_STATES: ProjectState[] = ["reading", "scripting", "rendering", "deriving", "producing"];
