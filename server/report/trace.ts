@@ -28,26 +28,45 @@ function decimalsOf(token: string) {
   return m ? m[1].length : 0;
 }
 
+const MULT: Record<string, number> = { k: 1e3, m: 1e6, b: 1e9, 万: 1e4, w: 1e4, 亿: 1e8 };
+
+// One number token as written, with the value it shows (a percent keeps its percent value).
+function readToken(raw: string) {
+  const token = raw.replace(/,+$/, "").trim();
+  const isPct = token.endsWith("%");
+  const clean = token.replace("−", "-").replace(/%$/, "").replace(/\s/g, "");
+  const suffix = /[kKmMbB万亿w]$/.exec(clean)?.[0];
+  const value = suffix ? parseCount(clean) : Number(clean.replace(/,/g, ""));
+  if (value == null || !Number.isFinite(value)) return null;
+  const mult = suffix ? MULT[suffix.toLowerCase()] ?? 1 : 1;
+  const shownValue = isPct ? value : suffix ? Number(clean.replace(/[^\d.+-]/g, "")) * mult : value;
+  return { token, isPct, clean, suffix, value, mult, shownValue };
+}
+
+export function numbersIn(text: string): number[] {
+  const out: number[] = [];
+  for (const raw of text.match(TOKEN) ?? []) {
+    const t = readToken(raw);
+    if (t) out.push(t.shownValue);
+  }
+  return out;
+}
+
 export function findUntracedNumbers(markdown: string, toolResults: unknown[]): string[] {
   const known: number[] = [];
   collectNumbers(toolResults, known);
   const text = claimsOnly(markdown);
   const untraced: string[] = [];
   for (const raw of text.match(TOKEN) ?? []) {
-    const token = raw.replace(/,+$/, "").trim();
-    const isPct = token.endsWith("%");
-    const clean = token.replace("−", "-").replace(/%$/, "").replace(/\s/g, "");
-    const suffix = /[kKmMbB万亿w]$/.exec(clean)?.[0];
-    const value = suffix ? parseCount(clean) : Number(clean.replace(/,/g, ""));
-    if (value == null || !Number.isFinite(value)) continue;
+    const t = readToken(raw);
+    if (!t) continue;
+    const { token, isPct, clean, value, mult, shownValue } = t;
     const abs = Math.abs(value);
     const plain = !isPct && /^[+-]?\d+$/.test(clean);
     if (plain && abs <= 10) continue;
     if (plain && abs >= 1900 && abs <= 2100 && !clean.startsWith("+") && !clean.startsWith("-")) continue;
 
-    const mult = suffix ? { k: 1e3, m: 1e6, b: 1e9, 万: 1e4, w: 1e4, 亿: 1e8 }[suffix.toLowerCase() as "k"] ?? 1 : 1;
     const precision = 0.5 * 10 ** -decimalsOf(clean) * mult;
-    const shownValue = isPct ? value : suffix ? Number(clean.replace(/[^\d.+-]/g, "")) * mult : value;
     const tol = (target: number) => Math.max(precision, Math.abs(target) * 0.005);
     const matches = known.some((k) => {
       const candidates = isPct ? [k, k * 100] : [k];

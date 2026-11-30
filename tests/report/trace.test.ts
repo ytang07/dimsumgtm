@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { findUntracedNumbers } from "../../server/report/trace";
+import { findUntracedNumbers, numbersIn } from "../../server/report/trace";
 
 describe("findUntracedNumbers", () => {
   it("accepts abbreviated counts and percentages that match the data", () => {
@@ -20,5 +20,12 @@ describe("findUntracedNumbers", () => {
   });
   it("reads Chinese abbreviations", () => {
     expect(findUntracedNumbers("收藏 1.2万", [{ saves: 12000 }])).toEqual([]);
+  });
+});
+
+describe("numbersIn", () => {
+  it("reads plain, comma, percent and Chinese-abbreviated numbers", () => {
+    expect(numbersIn("31% of 12,000 and 1.2万")).toEqual(expect.arrayContaining([31, 12000]));
+    expect(numbersIn("1.2万 and 3.4K")).toEqual([12000, 3400]);
   });
 });

@@ -1,5 +1,6 @@
 import { createReadStream, existsSync } from "node:fs";
 import type { FastifyInstance } from "fastify";
+import { projectRoutes } from "./create/routes";
 import { isReading, addSource, refreshSource, type StudioDeps } from "./library/add";
 import { deleteSource, getImages, getPassages, getSource, listSources, projectsUsing, setMine } from "./library/store";
 import { studioPaths } from "./paths";
@@ -21,6 +22,7 @@ export async function studioRoutes(app: FastifyInstance, deps: StudioDeps) {
   app.addContentTypeParser(UPLOAD_TYPES, { parseAs: "buffer", bodyLimit: MAX_UPLOAD }, (_req, body, done) => done(null, body));
   app.addContentTypeParser(STYLE_UPLOAD_TYPES, { parseAs: "buffer", bodyLimit: 20 * 1024 * 1024 }, (_req, body, done) => done(null, body));
   await styleRoutes(app, deps);
+  await projectRoutes(app, deps);
 
   app.post<{ Body: { url?: string; modelId?: number } }>("/api/studio/sources", async (req, reply) => {
     const raw = typeof req.body?.url === "string" ? req.body.url.trim() : "";
