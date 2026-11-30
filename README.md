@@ -45,8 +45,22 @@ AGENT_HUB_HOME=/tmp/agent-hub-demo npx tsx scripts/seed-demo.ts
 AGENT_HUB_HOME=/tmp/agent-hub-demo npm run dev
 ```
 
+## Content studio
+
+Turns sources into slides in three places:
+
+1. **Library:** add a blog URL, an arXiv link, or upload PDF, Markdown, text or images.
+2. **Studio:** pick sources and start. It checks in with you three times: the angle, the script, and a review. Outputs are PNG slides plus a PDF for each preset.
+3. **Style guide:** a brand kit built from your logo, and rules it remembers from your comments.
+
+The first render downloads Remotion's Chrome Headless Shell once (about 140 MB, into `node_modules`). Rendering also fetches the built-in fonts from Google Fonts, so it needs the network.
+
+Phase 1 makes PNG and PDF only.
+
+**Remotion license:** free for individuals and for-profit companies of up to 3 people. A company of 4 or more needs a Remotion Company License. Re-check the terms before upgrading to Remotion 5.
+
 ## Development
 
 `npm test` runs the suite. It needs Chrome, which it runs headless. `npm run typecheck` and `npm run build` should pass before committing. The design is in `docs/superpowers/specs/`, and the build plan is in `docs/superpowers/plans/`.
 
-Not built yet: desktop-control mode (phase 3), and the content pipeline: carousel, animation, voiceover and scheduled posting (phase 4).
+Not built yet: desktop-control mode (phase 3), and the rest of the content pipeline: animation (MP4/GIF), Rednote video sources, Chinese translation, voiceover and scheduled posting (phase 4).
