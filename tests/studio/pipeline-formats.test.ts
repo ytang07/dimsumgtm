@@ -1,4 +1,5 @@
-import { mkdtempSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { unzipSync } from "fflate";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import Database from "better-sqlite3";
@@ -11,7 +12,8 @@ import { getInfographic, getProject, recoverStudio, setState } from "../../studi
 import { whenIdle } from "../../studio/create/runner";
 import { studioRoutes } from "../../studio/routes";
 import { call } from "../helpers/scripted-provider";
-import { passageIdsIn, revise, setup } from "./helpers";
+import type { FitReport, InfographicInput } from "../../studio/create/render";
+import { passageIdsIn, PNG, reqsFor, revise, setup, textOf } from "./helpers";
 
 const states = (t: Awaited<ReturnType<typeof setup>>) => t.db.prepare("select state from studio_projects where id = ?").pluck().get(t.id);
 
@@ -167,5 +169,78 @@ describe("planning the infographic", () => {
     expect(info.title).toBe("Evals, on one page");
     expect(info.points.flatMap((p) => p.claims.map((c) => c.status))).toEqual(["traced", "traced", "traced"]);
     expect(info.credits).toBe("Sources: Paper — A");
+  });
+});
+
+describe("making the infographic", () => {
+  const pt = (ids: number[], label: string, text: string) => ({ label, text, claims: [{ text, kind: "fact", passageIds: ids }] });
+  const answer = (title: string, take?: string) => (req: any) => {
+    const ids = passageIdsIn(req);
+    return [call("write_infographic", { title, points: [pt(ids, "Errors", "Errors fell 31%."), pt(ids, "Scale", "Across 12,000 runs."), pt(ids, "Loops", "Evals ran in a loop.")], ...(take ? { take } : {}) })];
+  };
+  async function made(queues: Record<string, any[]>, fit: (input: InfographicInput, call: number) => Partial<FitReport> = () => ({})) {
+    const t = await setup({ write_infographic: [answer("Evals, on one page")], ...queues }, { presets: ["carousel-4x5", "carousel-3x4"], formats: { carousel: true, infographic: true, diagram: false } });
+    delete t.deps.derive;
+    delete t.deps.produce;
+    const pages: InfographicInput[] = [];
+    t.deps.renderInfographic = async (input) => {
+      pages.push({ ...input, info: structuredClone(input.info) });
+      mkdirSync(input.outDir, { recursive: true });
+      const path = join(input.outDir, `${input.preset}-infographic.png`);
+      writeFileSync(path, PNG);
+      return { path, fit: { overflow: [], shrunk: [], figureTooSmall: false, contentShare: 0.8, ...fit(input, pages.length) } };
+    };
+    await t.approve();
+    return { ...t, pages };
+  }
+  const pages = (p: any) => p.outputs.filter((o: any) => o.kind === "infographic").map((o: any) => [o.preset, o.format]);
+
+  it("renders the infographic at each infographic size and stores it", async () => {
+    const t = await made({});
+    const p = await t.get();
+    expect([p.state, p.error]).toEqual(["review", null]);
+    expect(pages(p)).toEqual([["carousel-3x4", "infographic"], ["carousel-4x5", "infographic"]]);
+    // Report-only: no revision can upload a logo or headshot.
+    expect(p.infographic).toMatchObject({ title: "Evals, on one page", issues: ["No logo uploaded", "No headshot uploaded"] });
+    const o = p.outputs.find((x: any) => x.kind === "infographic");
+    const res = await t.app.inject({ url: `/api/studio/projects/${t.id}/outputs/${o.id}` });
+    expect(res.headers["content-type"]).toBe("image/png");
+    const zip = Object.keys(unzipSync(new Uint8Array((await t.app.inject({ url: `/api/studio/projects/${t.id}/download` })).rawPayload)));
+    expect(zip).toEqual(expect.arrayContaining(["carousel-4x5-infographic.png", "carousel-3x4-infographic.png"]));
+  });
+
+  it("fixes text that doesn't fit with one revision, then renders again", async () => {
+    const t = await made({ write_infographic: [answer("Evals, on one page"), answer("Evals")] }, (_i, k) => (k <= 2 ? { overflow: ["points.0"], shrunk: ["points.0"] } : {}));
+    const p = await t.get();
+    expect(reqsFor(t.provider, "write_infographic")).toHaveLength(2);
+    expect(textOf(reqsFor(t.provider, "write_infographic")[1])).toContain("Text doesn't fit: points.0");
+    expect(p.infographic).toMatchObject({ title: "Evals", issues: ["No logo uploaded", "No headshot uploaded"] });
+    expect(t.pages).toHaveLength(4);
+  });
+
+  it("asks for a take when the points leave room, at any size", async () => {
+    const t = await made(
+      { write_infographic: [answer("Evals, on one page"), answer("Evals, on one page", "Loops are the whole trick.")] },
+      (input) => (input.preset === "carousel-3x4" && !input.info.take ? { contentShare: 0.45 } : {}),
+    );
+    const p = await t.get();
+    expect(textOf(reqsFor(t.provider, "write_infographic")[1])).toContain("Leaves room: add My take");
+    expect(p.infographic).toMatchObject({ take: "Loops are the whole trick.", issues: ["No logo uploaded", "No headshot uploaded"] });
+  });
+
+  it("redoes the infographic from a comment, and Keep anyway clears a flag", async () => {
+    const t = await made({
+      write_infographic: [answer("Evals, on one page"), (req: any) => [call("write_infographic", { title: "Evals in 3", points: [pt(passageIdsIn(req), "Errors", "Errors fell 45%."), pt(passageIdsIn(req), "Scale", "Across 12,000 runs."), pt(passageIdsIn(req), "Loops", "Evals ran in a loop.")] })]],
+      extract_rules: [[call("extract_rules", { pieceOnly: "Shorter title.", always: [], settings: {} })]],
+    });
+    const res = await t.post("/infographic/redo", { comment: "Shorter title." });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().infographic.title).toBe("Evals in 3");
+    expect(res.json().infographic.points[0].claims[0]).toMatchObject({ status: "flagged", reason: "Number not in source: 45%" });
+    expect(t.pages).toHaveLength(4);
+    const kept = await t.post("/infographic/keep", { point: 0, claim: 0 });
+    expect(kept.statusCode).toBe(200);
+    expect((await t.get()).infographic.points[0].claims[0].status).toBe("kept");
+    expect((await t.post("/infographic/keep", { point: 7, claim: 0 })).statusCode).toBe(404);
   });
 });

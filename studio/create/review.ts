@@ -3,7 +3,7 @@ import sharp from "sharp";
 import { z } from "zod";
 import type { ModelProvider, Part } from "../../server/providers/types";
 import type { BrandKit, Rule } from "../style/store";
-import type { Slide } from "../types";
+import type { Infographic, PresetId, Slide } from "../types";
 import type { FitReport } from "./render";
 import { callTool, rulesText, zodProblem } from "./tool";
 
@@ -110,4 +110,54 @@ export async function reviewSlides(provider: ModelProvider, slides: Slide[], png
     return [...fixed, { n: 1, issue: skipped(err) }];
   }
   return [...fixed, ...seen];
+}
+
+// The infographic: the same checks as a slide, per preset it was rendered at.
+export const PAGE_TAKE_NEEDED = "Leaves room: add My take";
+
+export function infographicIssues(info: Infographic, pages: { preset: PresetId; fit: FitReport }[], kit: BrandKit): string[] {
+  const out = new Set<string>();
+  if (kit.logoAssetId == null && kit.placement.logo !== "none") out.add(NO_LOGO);
+  if (kit.headshotAssetId == null) out.add(NO_HEADSHOT);
+  for (const p of pages) {
+    for (const issue of fitIssues(p.fit)) out.add(issue);
+    if (!info.take && p.fit.contentShare != null && p.fit.contentShare < TAKE_SHARE) out.add(PAGE_TAKE_NEEDED);
+  }
+  return [...out];
+}
+
+const PAGE_TOOL = {
+  name: "review_infographic",
+  description: "List the problems you see in the rendered infographic. An empty list means it's fine.",
+  parameters: { type: "object", properties: { problems: { type: "array", items: { type: "string", description: "One problem, in a short sentence." } } }, required: ["problems"] },
+};
+const PageArgs = z.object({ problems: z.array(z.string().trim().min(1)).default([]) });
+
+// Deterministic problems first, then what a vision model sees in every size's render. Without vision the visual check is skipped and noted.
+export async function reviewInfographic(provider: ModelProvider, info: Infographic, pages: { preset: PresetId; path: string; fit: FitReport }[], rules: Rule[], kit: BrandKit, vision = true): Promise<string[]> {
+  const fixed = infographicIssues(info, pages, kit);
+  if (!vision) return [...fixed, NO_VISION];
+  const parts: Part[] = [];
+  for (const p of pages) parts.push({ type: "text", text: `Size ${p.preset}:` }, await downscaled(p.path));
+  const { title, subtitle, points, stat, take } = info;
+  try {
+    const seen = await callTool(provider, {
+      system: [
+        "You check Yujian's one-page infographic before he sees it. The same page is rendered at each size shown.",
+        "List only problems a reader would notice: text cut off, crowded or hard to read, overlapping parts, colors outside the brand, text that differs from the spec, or a broken style rule.",
+      ].join("\n"),
+      user: [`Yujian's style rules:\n${rulesText(rules)}`, "", `Brand colors: ${Object.entries(kit.colors).map(([r, hex]) => `${r} ${hex}`).join(", ")}`, "", `Spec:\n${JSON.stringify({ title, subtitle, points: points.map(({ label, text }) => ({ label, text })), stat: stat && { value: stat.value, label: stat.label }, take }, null, 1)}`].join("\n"),
+      parts,
+      tool: PAGE_TOOL,
+      maxTokens: 1500,
+      failure: "Couldn't get a usable infographic review from the model",
+      parse: (args) => {
+        const r = PageArgs.safeParse(args ?? {});
+        return r.success ? { ok: true, value: r.data.problems } : { ok: false, error: zodProblem(r.error) };
+      },
+    });
+    return [...fixed, ...seen.filter((x) => !fixed.includes(x))];
+  } catch (err) {
+    return [...fixed, skipped(err)];
+  }
 }

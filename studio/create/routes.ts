@@ -1,4 +1,5 @@
 import { createReadStream, existsSync, readFileSync, statSync } from "node:fs";
+import { basename } from "node:path";
 import { zipSync, type Zippable } from "fflate";
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { now } from "../../server/db/client";
@@ -7,7 +8,9 @@ import { applyExtracted, extractRules } from "../style/rules";
 import { listRules, type Rule } from "../style/store";
 import { FORMATS, type Format, type PresetId, type Project, type ProjectState, type Slide } from "../types";
 import { PRESETS } from "./presets";
-import { addCheckin, checkFormats, createProject, getOutputFiles, getOutputs, getProject, getSlides, listProjects, ProjectInputError, saveSlides, setChosenAngle, setDiagramNote, setFormats, setPresets, setState, type Output } from "./projects";
+import { addCheckin, checkFormats, createProject, getOutputFiles, getOutputs, getProject, getSlides, listProjects, ProjectInputError, saveSlides, saveInfographic, setChosenAngle, setProgress, setDiagramNote, setFormats, getInfographic, getDiagrams, setPresets, setState, type Output } from "./projects";
+import { makeInfographic } from "./formats";
+import { reviseInfographic } from "./infographic";
 import { BusyError, exclusive, isBusy, redoSlide, runStage, schedulePreviews, scriptCtx, trackedProvider, type Stage, type StageOpts } from "./runner";
 import { carryKept, reviseSlides, SlidesInput, toSlides, withCredits } from "./script";
 import { zodProblem } from "./tool";
@@ -62,7 +65,7 @@ export async function projectRoutes(app: FastifyInstance, deps: StudioDeps) {
   app.get<{ Params: { id: string } }>("/api/studio/projects/:id", async (req, reply) => {
     const project = getProject(db, Number(req.params.id));
     if (!project) return reply.code(404).send({ error: "Not found" });
-    return { ...project, busy: isBusy(project.id), slides: getSlides(db, project.id), outputs: getOutputs(db, project.id) };
+    return { ...project, busy: isBusy(project.id), slides: getSlides(db, project.id), outputs: getOutputs(db, project.id), infographic: getInfographic(db, project.id), diagrams: getDiagrams(db, project.id) };
   });
 
   app.post<{ Params: { id: string }; Body: { pick?: unknown; comment?: unknown; more?: unknown } }>("/api/studio/projects/:id/angles", async (req, reply) => {
@@ -278,6 +281,46 @@ export async function projectRoutes(app: FastifyInstance, deps: StudioDeps) {
     return { ...getProject(db, project.id)!, busy: true };
   });
 
+  // Check-in 3: rewrite the infographic from Yujian's comment and render it again.
+  app.post<{ Params: { id: string }; Body: { comment?: unknown } }>("/api/studio/projects/:id/infographic/redo", async (req, reply) => {
+    const project = idle(Number(req.params.id), reply, ["review"], "The infographic can only be redone at check-in 3.");
+    if (!project) return;
+    const info = getInfographic(db, project.id);
+    if (!info) return reply.code(404).send({ error: "This project has no infographic yet." });
+    const comment = typeof req.body?.comment === "string" ? req.body.comment.trim() : "";
+    if (!comment) return reply.code(400).send({ error: "Say what to change on the infographic." });
+    addCheckin(db, project.id, 3, comment);
+    let savedRules: Rule[] = [];
+    try {
+      return await exclusive(project.id, async () => {
+        const provider = trackedProvider(deps, project.id);
+        const extracted = await extractRules(provider, comment, listRules(db), `Check-in 3 for "${project.title}": the one-page infographic titled "${info.title}".`);
+        savedRules = applyExtracted(db, extracted, { projectId: project.id, checkin: 3 });
+        saveInfographic(db, project.id, await reviseInfographic(provider, scriptCtx(db, project), getSlides(db, project.id), info, extracted.pieceOnly.trim() || comment));
+        const made = await makeInfographic(deps, getProject(db, project.id)!, "fit");
+        setProgress(db, project.id, null);
+        return { infographic: made, outputs: getOutputs(db, project.id), savedRules };
+      });
+    } catch (err) {
+      if (err instanceof BusyError) return reply.code(409).send({ error: BUSY });
+      return reply.code(502).send({ error: (err as Error).message, savedRules });
+    }
+  });
+
+  // Keep anyway, for a flagged claim on an infographic point (or its stat).
+  app.post<{ Params: { id: string }; Body: { point?: unknown; claim?: unknown } }>("/api/studio/projects/:id/infographic/keep", async (req, reply) => {
+    const project = idle(Number(req.params.id), reply, ["review"], "Claims can only be kept at check-in 3.");
+    if (!project) return;
+    const info = getInfographic(db, project.id);
+    const { point, claim } = req.body ?? {};
+    const holder = !info ? undefined : point === "stat" ? info.stat : typeof point === "number" ? info.points[point] : undefined;
+    const c = typeof claim === "number" ? holder?.claims[claim] : undefined;
+    if (!info || !holder || !c) return reply.code(404).send({ error: "Not found" });
+    holder.claims[claim as number] = { ...c, status: "kept", keptAt: now() };
+    saveInfographic(db, project.id, info);
+    return { infographic: info };
+  });
+
   app.post<{ Params: { id: string } }>("/api/studio/projects/:id/branch", async (req, reply) => {
     const project = getProject(db, Number(req.params.id));
     if (!project) return reply.code(404).send({ error: "Not found" });
@@ -322,7 +365,8 @@ export async function projectRoutes(app: FastifyInstance, deps: StudioDeps) {
     const outs = getOutputFiles(db, project.id).filter((o) => o.kind !== "preview" && existsSync(o.path));
     if (!outs.length) return reply.code(404).send({ error: "Nothing has been rendered yet." });
     // PNGs, MP4s and GIFs are already compressed; storing them keeps the zip fast.
-    const files: Zippable = Object.fromEntries(outs.map((o) => [o.kind === "png" ? `${o.preset}/${o.slideN}.png` : `${o.preset}.${o.kind}`, [new Uint8Array(readFileSync(o.path)), { level: 0 }]]));
+    // Slides go in a folder per size; every other file keeps its name (carousel-4x5.pdf, carousel-4x5-infographic.png, …).
+    const files: Zippable = Object.fromEntries(outs.map((o) => [o.kind === "png" ? `${o.preset}/${o.slideN}.png` : basename(o.path), [new Uint8Array(readFileSync(o.path)), { level: 0 }]]));
     return reply
       .type("application/zip")
       .header("content-disposition", `attachment; filename="${slug(project.title)}.zip"`)

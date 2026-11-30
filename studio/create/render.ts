@@ -6,8 +6,9 @@ import { ensureBrowser, openBrowser, renderStill, selectComposition, type Headle
 import { PDFDocument } from "pdf-lib";
 import type { BrandKit, FontChoice } from "../style/store";
 import type { FitReport } from "../templates/fit";
+import type { OnePagerProps } from "../templates/OnePager";
 import type { SlideProps } from "../templates/Slide";
-import type { PresetId, Slide } from "../types";
+import type { Infographic, PresetId, Slide } from "../types";
 import { serveFiles } from "./assetServer";
 import { PRESETS } from "./presets";
 
@@ -61,7 +62,7 @@ function collectFiles(input: RenderInput) {
 }
 
 // Starts the file server and the browser, hands `fn` every slide's props, and closes both afterwards.
-async function withSlides<T>(input: RenderInput, fn: (ctx: { serveUrl: string; browser: HeadlessBrowser; props: SlideProps[] }) => Promise<T>): Promise<T> {
+async function withSlides<T>(input: RenderInput, fn: (ctx: { serveUrl: string; browser: HeadlessBrowser; props: SlideProps[]; brand: SlideProps["brand"] }) => Promise<T>): Promise<T> {
   const preset = PRESETS[input.preset];
   mkdirSync(input.outDir, { recursive: true });
   const keys = collectFiles(input);
@@ -87,40 +88,57 @@ async function withSlides<T>(input: RenderInput, fn: (ctx: { serveUrl: string; b
       isFirst: s.n === 1 || s.layout === "cover",
       isLast: s.layout === "closing",
     }));
-    return await fn({ serveUrl, browser, props });
+    return await fn({ serveUrl, browser, props, brand });
   } finally {
     await browser?.close({ silent: true }).catch(() => {});
     await server.close();
   }
 }
 
+// Renders one still and reads the fit report its template prints.
+async function still(ctx: { serveUrl: string; browser: HeadlessBrowser }, id: string, inputProps: Record<string, unknown>, output: string, scale: number, what: string): Promise<FitReport> {
+  const composition = await selectComposition({ serveUrl: ctx.serveUrl, id, inputProps, puppeteerInstance: ctx.browser });
+  let fit: FitReport | null = null;
+  await renderStill({
+    composition,
+    serveUrl: ctx.serveUrl,
+    inputProps,
+    output,
+    frame: 0,
+    imageFormat: "png",
+    scale,
+    puppeteerInstance: ctx.browser,
+    onBrowserLog: (log) => {
+      if (log.text.startsWith(FIT_PREFIX)) fit = JSON.parse(log.text.slice(FIT_PREFIX.length)) as FitReport;
+    },
+  });
+  if (!fit) throw new Error(`${what} rendered but its template never reported whether the text fits.`);
+  return fit;
+}
+
 export async function renderSlides(input: RenderInput): Promise<RenderedSlide[]> {
-  return withSlides(input, async ({ serveUrl, browser, props }) => {
+  return withSlides(input, async (ctx) => {
     const out: RenderedSlide[] = [];
-    for (const p of props) {
-      const inputProps = p as unknown as Record<string, unknown>;
-      const composition = await selectComposition({ serveUrl, id: "Slide", inputProps, puppeteerInstance: browser });
+    for (const p of ctx.props) {
       const path = join(input.outDir, `${input.preset}-${p.slide.n}.png`);
-      let fit: FitReport | null = null;
-      await renderStill({
-        composition,
-        serveUrl,
-        inputProps,
-        output: path,
-        frame: 0,
-        imageFormat: "png",
-        scale: input.scale ?? 1,
-        puppeteerInstance: browser,
-        onBrowserLog: (log) => {
-          if (log.text.startsWith(FIT_PREFIX)) fit = JSON.parse(log.text.slice(FIT_PREFIX.length)) as FitReport;
-        },
-      });
-      if (!fit) throw new Error(`Slide ${p.slide.n} rendered but its template never reported whether the text fits.`);
+      const fit = await still(ctx, "Slide", p as unknown as Record<string, unknown>, path, input.scale ?? 1, `Slide ${p.slide.n}`);
       out.push({ n: p.slide.n, path, fit });
     }
     return out;
   });
 }
+
+export type InfographicInput = Pick<RenderInput, "kit" | "preset" | "outDir" | "scale" | "resolveAsset"> & { info: Infographic };
+export type InfographicFn = (input: InfographicInput) => Promise<{ path: string; fit: FitReport }>;
+
+// The one-page infographic at one preset, as `<preset>-infographic.png`.
+export const renderInfographic: InfographicFn = (input) =>
+  withSlides({ ...input, slides: [], resolveImage: (id) => { throw new Error(`The infographic has no figure ${id}.`); } }, async (ctx) => {
+    const { title, subtitle, points, stat, take, credits } = input.info;
+    const props: OnePagerProps = { info: { title, subtitle, points, stat, take, credits }, brand: ctx.brand, preset: { width: PRESETS[input.preset].width, height: PRESETS[input.preset].height } };
+    const path = join(input.outDir, `${input.preset}-infographic.png`);
+    return { path, fit: await still(ctx, "OnePager", props as unknown as Record<string, unknown>, path, input.scale ?? 1, "The infographic") };
+  });
 
 // One page per PNG, each page the image's pixel size in points, so the PDF matches the PNGs exactly.
 export async function assemblePdf(pngPaths: string[], outPath: string): Promise<void> {
