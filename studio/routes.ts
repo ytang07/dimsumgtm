@@ -1,0 +1,92 @@
+import { createReadStream, existsSync } from "node:fs";
+import type { FastifyInstance } from "fastify";
+import { isReading, addSource, refreshSource, type StudioDeps } from "./library/add";
+import { deleteSource, getImages, getPassages, getSource, listSources, setMine } from "./library/store";
+import { studioPaths } from "./paths";
+import type { SourceKind } from "./types";
+
+export { whenSettled } from "./library/add";
+export type { StudioDeps } from "./library/add";
+
+const MAX_UPLOAD = 100 * 1024 * 1024;
+const UPLOAD_TYPES = ["application/pdf", "text/markdown", "text/plain", "image/png", "image/jpeg", "image/webp"];
+const KINDS = ["blog", "arxiv", "file"];
+
+const modelOf = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : typeof v === "string" && v.trim() && Number.isFinite(Number(v)) ? Number(v) : null);
+
+export async function studioRoutes(app: FastifyInstance, deps: StudioDeps) {
+  const { db, config } = deps;
+  // Raw bodies of the accepted types only; anything else gets Fastify's 415.
+  app.addContentTypeParser(UPLOAD_TYPES, { parseAs: "buffer", bodyLimit: MAX_UPLOAD }, (_req, body, done) => done(null, body));
+
+  app.post<{ Body: { url?: string; modelId?: number } }>("/api/studio/sources", async (req, reply) => {
+    const raw = typeof req.body?.url === "string" ? req.body.url.trim() : "";
+    let ok = false;
+    try {
+      ok = /^https?:$/.test(new URL(raw).protocol);
+    } catch {}
+    if (!ok) return reply.code(400).send({ error: "Paste a link that starts with http:// or https://" });
+    return addSource(deps, { url: raw }, modelOf(req.body.modelId));
+  });
+
+  app.post<{ Querystring: { modelId?: string } }>("/api/studio/sources/upload", { bodyLimit: MAX_UPLOAD }, async (req, reply) => {
+    const mime = String(req.headers["content-type"] ?? "").split(";")[0].trim().toLowerCase();
+    if (!UPLOAD_TYPES.includes(mime) || !Buffer.isBuffer(req.body)) return reply.code(415).send({ error: "Upload a PDF, Markdown, plain text, PNG, JPEG or WebP file." });
+    const rawName = req.headers["x-file-name"];
+    let name = "upload";
+    if (typeof rawName === "string") {
+      try {
+        name = decodeURIComponent(rawName).slice(0, 200);
+      } catch {
+        name = rawName.slice(0, 200);
+      }
+    }
+    return addSource(deps, { upload: { bytes: req.body, mime, name } }, modelOf(req.query.modelId));
+  });
+
+  app.get<{ Querystring: { q?: string; kind?: string } }>("/api/studio/sources", async (req) => {
+    const { q, kind } = req.query;
+    return listSources(db, { q: q || undefined, kind: kind && KINDS.includes(kind) ? (kind as SourceKind) : undefined });
+  });
+
+  app.get<{ Params: { id: string } }>("/api/studio/sources/:id", async (req, reply) => {
+    const source = getSource(db, Number(req.params.id));
+    if (!source) return reply.code(404).send({ error: "Not found" });
+    const images = getImages(db, [source.id]).map(({ path: _path, ...rest }) => rest);
+    return { ...source, passages: getPassages(db, [source.id]), images };
+  });
+
+  app.patch<{ Params: { id: string }; Body: { mine?: boolean } }>("/api/studio/sources/:id", async (req, reply) => {
+    const id = Number(req.params.id);
+    if (!getSource(db, id)) return reply.code(404).send({ error: "Not found" });
+    if (typeof req.body?.mine !== "boolean") return reply.code(400).send({ error: "mine must be true or false" });
+    setMine(db, id, req.body.mine);
+    return getSource(db, id);
+  });
+
+  app.post<{ Params: { id: string }; Body: { modelId?: number } | undefined }>("/api/studio/sources/:id/refresh", async (req, reply) => {
+    const id = Number(req.params.id);
+    const source = getSource(db, id);
+    if (!source) return reply.code(404).send({ error: "Not found" });
+    if (isReading(id)) return reply.code(409).send({ error: "This source is still being read." });
+    if (source.kind === "file") return reply.code(400).send({ error: "Uploaded files can't be refreshed. Delete it and upload the file again." });
+    return refreshSource(deps, id, modelOf(req.body?.modelId));
+  });
+
+  app.delete<{ Params: { id: string } }>("/api/studio/sources/:id", async (req, reply) => {
+    const id = Number(req.params.id);
+    if (!getSource(db, id)) return reply.code(404).send({ error: "Not found" });
+    if (isReading(id)) return reply.code(409).send({ error: "This source is still being read.", projects: [] });
+    const res = deleteSource(db, id, studioPaths(config.studioDir).sources);
+    if (!res.ok) return reply.code(409).send({ error: `In use by ${res.projects.join(", ")}. Remove it from those projects first.`, projects: res.projects });
+    return { ok: true };
+  });
+
+  app.get<{ Params: { id: string } }>("/api/studio/images/:id", async (req, reply) => {
+    const row = db
+      .prepare("select i.path from studio_images i join studio_sources s on s.id = i.source_id where i.id = ? and s.user_id = 'local'")
+      .get(Number(req.params.id)) as { path: string } | undefined;
+    if (!row || !existsSync(row.path)) return reply.code(404).send({ error: "Not found" });
+    return reply.type("image/png").send(createReadStream(row.path));
+  });
+}

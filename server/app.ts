@@ -17,6 +17,7 @@ import { draftRoutes } from "./routes/drafts";
 import { tagNewPosts } from "./topics/tag";
 import { getSettings } from "./settings";
 import { tmpdir } from "node:os";
+import { studioRoutes } from "../studio/routes";
 import { makeProviderFor, type ProviderFor } from "./providers/registry";
 
 // Each part is optional so tests can build the app with only what they need.
@@ -59,6 +60,7 @@ export async function buildApp(deps: Partial<AppDeps>): Promise<FastifyInstance>
   if (db) await app.register(async (a) => topicRoutes(a, { db, providerFor }));
   if (db) await app.register(async (a) => settingsRoutes(a, { db }));
   if (db && config) await app.register(async (a) => mediaRoutes(a, { db, mediaDir: config.mediaDir }));
+  if (db && config) await app.register(async (a) => studioRoutes(a, { db, config, providerFor }));
   if (db) await app.register(async (a) => draftRoutes(a, { db, postNow: deps.postNow, artifactsDir: config?.artifactsDir }));
   if (db && runs) await app.register(async (a) => runRoutes(a, { db, runs, config }));
   if (db && runs && providerFor) await app.register(async (a) => reportRoutes(a, { db, runs, providerFor }));
