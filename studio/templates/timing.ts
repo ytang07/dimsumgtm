@@ -1,4 +1,4 @@
-import type { Motion } from "../style/store";
+import type { Motion } from "../style/motion";
 import type { Slide } from "../types";
 
 // Browser-safe: the Deck composition and the server both time slides with these.

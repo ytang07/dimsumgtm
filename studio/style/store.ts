@@ -1,6 +1,9 @@
 import { z } from "zod";
 import { json, now, parseJson, type Db } from "../../server/db/client";
 import type { PresetId } from "../types";
+import { DEFAULT_MOTION, MOTION_ENTRANCES, MOTION_SPEEDS, MOTION_TRANSITIONS, type Motion } from "./motion";
+
+export { DEFAULT_MOTION, MOTION_ENTRANCES, MOTION_SPEEDS, MOTION_TRANSITIONS, type Motion };
 
 export type ColorRole = "primary" | "accent" | "surface" | "text" | "muted";
 export type FontChoice = { builtin: "Inter" | "Poppins" | "Space Grotesk" | "DM Serif Display" | "Source Serif 4" } | { assetId: number };
@@ -16,12 +19,6 @@ export interface BrandKit {
   placement: { logo: "cover-closing" | "all" | "none"; headshot: "cover-closing" | "none"; handle: "cover-closing" | "all" };
   colorsSampled: boolean;
 }
-export const MOTION_SPEEDS = ["slow", "normal", "fast"] as const;
-export const MOTION_ENTRANCES = ["fade", "rise", "none"] as const;
-export const MOTION_TRANSITIONS = ["fade", "slide", "none"] as const;
-// How the animation moves. emphasis = key numbers pop in with a scale; off means nothing zooms.
-export interface Motion { speed: (typeof MOTION_SPEEDS)[number]; entrance: (typeof MOTION_ENTRANCES)[number]; transition: (typeof MOTION_TRANSITIONS)[number]; emphasis: boolean }
-export const DEFAULT_MOTION: Motion = { speed: "normal", entrance: "rise", transition: "fade", emphasis: true };
 export interface StudioSettings { maxWordsPerSlide: number; slideCount: { min: number; max: number }; defaultPresets: PresetId[]; motion: Motion }
 export interface Rule { id: number; text: string; status: "active" | "replaced" | "deleted"; replacedBy: number | null; projectId: number | null; checkin: number | null; createdAt: number }
 
