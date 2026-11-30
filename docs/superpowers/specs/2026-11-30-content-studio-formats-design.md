@@ -44,7 +44,7 @@ Yujian saw phase 2's output: carousel slides with their text animated into a vid
 
 ## Non-goals
 
-- Narration and voiceover (still a later phase).
+- Narration and voiceover (still a later phase). **Note from Yujian (2026-11-30):** a YouTube Shorts (9:16) video needs an ElevenLabs voiceover to be finished; until the voiceover phase ships, the 9:16 MP4 is silent and not ready to post to Shorts.
 - 9:16 carousels or infographics.
 - Copying a source figure's exact positions. The layout is automatic per size.
 - Diagrams inside the carousel. They're video only. Slide figures still exist, as source images.
