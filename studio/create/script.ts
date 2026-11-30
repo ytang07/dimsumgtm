@@ -3,7 +3,7 @@ import type { ModelProvider } from "../../server/providers/types";
 import type { Rule, StudioSettings } from "../style/store";
 import { LAYOUTS } from "../templates/layouts";
 import type { Angle, Claim, LayoutId, Passage, Slide, Source } from "../types";
-import { callTool, rulesText } from "./tool";
+import { callTool, rulesText, zodProblem } from "./tool";
 import { checkSlides } from "./trace";
 
 export interface ScriptCtx {
@@ -108,7 +108,7 @@ function toSlides(raw: z.infer<typeof Args>["slides"], ctx: ScriptCtx): { ok: tr
     else {
       const parsed = layout.slots.safeParse(r.slots);
       if (parsed.success) slots = parsed.data as Record<string, unknown>;
-      else errors.push(`${at}: invalid slots for ${r.layout}: ${parsed.error.issues.map((x) => `${x.path.join(".") || "slots"} ${x.message}`).join("; ")}`);
+      else errors.push(`${at}: invalid slots for ${r.layout}: ${zodProblem(parsed.error)}`);
       if (layout.needsFigure && r.figureImageId == null) errors.push(`${at}: the ${r.layout} layout needs a figureImageId`);
     }
     if (r.figureImageId != null && !ctx.imageIds.has(r.figureImageId)) errors.push(`${at}: unknown image id ${r.figureImageId}`);
@@ -152,7 +152,7 @@ export async function writeScript(provider: ModelProvider, ctx: ScriptCtx, angle
     failure: "Couldn't get a usable script from the model",
     parse: (args) => {
       const r = Args.safeParse(args);
-      return r.success ? toSlides(r.data.slides, ctx) : { ok: false, error: r.error.message };
+      return r.success ? toSlides(r.data.slides, ctx) : { ok: false, error: zodProblem(r.error) };
     },
   });
   return checkSlides(withCredits(slides, ctx.sources), ctx.passages);

@@ -3,6 +3,7 @@ import sharp from "sharp";
 import { z } from "zod";
 import type { ModelProvider, Part } from "../../server/providers/types";
 import type { SourceImage } from "../types";
+import { zodProblem } from "../create/tool";
 
 const BATCH = 6;
 const MAX_WIDTH = 1600;
@@ -66,7 +67,7 @@ export async function describeImages(provider: ModelProvider, images: SourceImag
       const res = await provider.generate({ system: "You describe images for a content writer.", messages: turn, tools: [TOOL], maxTokens: 2000, forceTool: TOOL.name });
       const r = Args.safeParse(res.toolCalls.find((c) => c.name === TOOL.name)?.args);
       if (r.success) parsed = r.data;
-      else problem = r.error.message;
+      else problem = zodProblem(r.error);
     }
     if (!parsed) throw new Error(`Couldn't describe the images: ${problem}`);
     for (const d of parsed.images) if (ids.has(d.imageId)) out.set(d.imageId, { description: d.description, slideWorthy: d.slideWorthy });

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { Db } from "../../server/db/client";
 import type { ModelProvider } from "../../server/providers/types";
+import { zodProblem } from "../create/tool";
 import { addRule, saveBrand, SettingsPatch, type Rule, type StudioSettings } from "./store";
 
 export interface Extracted { pieceOnly: string; always: { text: string; replaces: number[] }[]; settings: Partial<StudioSettings> }
@@ -59,7 +60,7 @@ export async function extractRules(provider: ModelProvider, comment: string, act
       const { pieceOnly, always, settings } = r.data;
       return { pieceOnly, always, settings };
     }
-    problem = r.error.message;
+    problem = zodProblem(r.error);
   }
   throw new Error(`Couldn't read the feedback into style rules: ${problem}`);
 }

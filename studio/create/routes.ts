@@ -48,9 +48,10 @@ export async function projectRoutes(app: FastifyInstance, deps: StudioDeps) {
     const b = req.body ?? {};
     const comment = typeof b.comment === "string" ? b.comment.trim() : "";
     const pick = b.pick;
+    // A late answer must not replace a script that's already written.
+    if (project.state !== "angles" || !project.angles.length) return reply.code(409).send({ error: "There are no angles to answer right now." });
     if (pick !== undefined && !(typeof pick === "number" && Number.isInteger(pick) && project.angles[pick])) return reply.code(400).send({ error: "Pick angle 1, 2 or 3." });
     if (pick === undefined && !comment && b.more !== true) return reply.code(400).send({ error: "Pick an angle, comment, or ask for more angles." });
-    if (!project.angles.length) return reply.code(409).send({ error: "There are no angles to answer yet." });
 
     let savedRules: Rule[] = [];
     let pieceOnly = "";

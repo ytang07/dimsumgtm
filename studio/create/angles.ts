@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { ModelProvider } from "../../server/providers/types";
 import type { Rule, StudioSettings } from "../style/store";
 import type { Angle } from "../types";
-import { callTool, rulesText } from "./tool";
+import { callTool, rulesText, zodProblem } from "./tool";
 
 const Args = z.object({
   angles: z
@@ -68,7 +68,7 @@ export async function proposeAngles(
     failure: "Couldn't get three angles from the model",
     parse: (args) => {
       const r = Args.safeParse(args);
-      if (!r.success) return { ok: false, error: r.error.message };
+      if (!r.success) return { ok: false, error: zodProblem(r.error) };
       return { ok: true, value: r.data.angles.map((a) => ({ ...a, slideCount: Math.min(max, Math.max(min, Math.round(a.slideCount))) })) };
     },
   });

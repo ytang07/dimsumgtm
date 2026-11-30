@@ -1,4 +1,9 @@
+import type { z } from "zod";
 import type { ModelProvider, ToolSpec } from "../../server/providers/types";
+
+// Zod 4's message is a JSON dump; this reads as "angles: Too small: expected array to have >=3 items".
+export const zodProblem = (error: z.ZodError) =>
+  error.issues.map((i) => `${i.path.length ? i.path.join(".") : "answer"}: ${i.message}`).join("; ");
 
 export type Parsed<T> = { ok: true; value: T } | { ok: false; error: string };
 

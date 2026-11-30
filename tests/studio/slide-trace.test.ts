@@ -56,6 +56,10 @@ describe("checkSlides", () => {
     expect(out.claims[0]).toMatchObject({ status: "kept", keptAt: 5 });
   });
 
+  it("doesn't flag an untraced slot number when every claim on the slide is kept", () => {
+    expect(check(slide("point", { heading: "H", body: "Errors fell 38%" }, [claim({ text: "Errors fell", status: "kept", keptAt: 5 })]), [passage(1, "errors fell 31%")]).claims[0]).toMatchObject({ status: "kept", reason: null });
+  });
+
   it("re-traces a claim that was flagged before", () => {
     const out = check(slide("point", { heading: "H", body: "B" }, [claim({ text: "x", status: "flagged", reason: "No source passage" })]), [passage(1, "x")]);
     expect(out.claims[0]).toMatchObject({ status: "traced", reason: null });

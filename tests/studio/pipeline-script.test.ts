@@ -73,6 +73,9 @@ describe("studio pipeline: angles and script", () => {
     expect(after.slides.map((s: any) => s.n)).toEqual([1, 2, 3]);
     expect(after.slides[1]).toMatchObject({ take: "I'd start here.", claims: [{ status: "traced", reason: null }] });
     expect(after.slides.at(-1).slots.credits).toBe("Sources: Paper — A, B, C et al.");
+    const late = await app.inject({ method: "POST", url: `/api/studio/projects/${id}/angles`, payload: { pick: 0 } });
+    expect(late.statusCode).toBe(409);
+    expect((await app.inject({ url: `/api/studio/projects/${id}` })).json()).toMatchObject({ state: "script", chosenAngle: { hook: ANGLES[1].hook } });
 
     const sys = provider.requests[1].system;
     expect(sys).toContain("30 words");
@@ -102,6 +105,34 @@ describe("studio pipeline: angles and script", () => {
     expect(p.error).toMatch(/unknown layout/i);
     expect(provider.requests).toHaveLength(3);
     expect(JSON.stringify(provider.requests[2].messages)).toMatch(/unknown layout/i);
+  });
+
+  it("fails with a readable error when the model keeps returning two angles", async () => {
+    const two = call("propose_angles", { angles: ANGLES.slice(0, 2) });
+    const { app, create } = await setup([[two], [two]]);
+    const id = (await create()).json().id;
+    await whenIdle(id);
+    const p = (await app.inject({ url: `/api/studio/projects/${id}` })).json();
+    expect(p).toMatchObject({ state: "failed", failedFrom: "reading" });
+    expect(p.error).toMatch(/^Couldn't get three angles from the model: angles: .*3/);
+    expect(p.error).not.toContain('"code":');
+    expect(p.error).not.toContain("[");
+  });
+
+  it("retries once on an unknown image id, then fails naming it", async () => {
+    const figure: Turn = () => [call("write_script", { slides: [
+      { layout: "cover", slots: { hook: "Evals" }, claims: [] },
+      { layout: "figure", slots: { caption: "The chart" }, figureImageId: 999, claims: [] },
+      { layout: "closing", slots: { cta: "Follow" }, claims: [] },
+    ] })];
+    const { app, create } = await setup([[anglesTurn], figure, figure]);
+    const id = (await create()).json().id;
+    await whenIdle(id);
+    await app.inject({ method: "POST", url: `/api/studio/projects/${id}/angles`, payload: { pick: 0 } });
+    await whenIdle(id);
+    const p = (await app.inject({ url: `/api/studio/projects/${id}` })).json();
+    expect(p).toMatchObject({ state: "failed", failedFrom: "scripting" });
+    expect(p.error).toMatch(/unknown image id 999/);
   });
 
   it("saves an 'always' comment as a rule and re-proposes angles", async () => {
