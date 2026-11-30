@@ -558,3 +558,79 @@ describe("the main carousel's build-up", () => {
     expect(await pdfPages(t)).toBe(6);
   });
 });
+
+describe("diagram posts and a video per diagram", () => {
+  const diagramCall = (title: string) => (req: any) => {
+    const ids = passageIdsIn(req);
+    return [call("write_diagram", { hook: "Evals matter.", answer: "Evals ran in a loop.", answerPassageIds: ids, title, nodes: [{ id: "e", label: "Evals", kind: "process", passageIds: ids }, { id: "r", label: "Errors", kind: "output", passageIds: ids }], edges: [{ from: "e", to: "r" }], steps: [{ nodeIds: ["e"], edgeIds: [], caption: "Evals ran in a loop.", passageIds: ids }, { nodeIds: ["r"], edgeIds: [0], caption: "Errors fell.", passageIds: ids }] })];
+  };
+  async function made(opts: { diagrams: number; pause?: boolean; queues?: Record<string, any[]> }) {
+    const plans = Array.from({ length: opts.diagrams }, (_, i) => ({ title: `D${i + 1}`, focus: "f", afterSlide: 2 }));
+    const t = await setup(
+      { plan_diagrams: [[call("plan_diagrams", { diagrams: plans })]], write_diagram: [diagramCall("D")], ...opts.queues },
+      { presets: ["carousel-4x5", "carousel-3x4", "shorts-9x16"], formats: { carousel: true, infographic: false, diagram: true }, pauseAfterCarousel: opts.pause },
+    );
+    delete t.deps.derive;
+    delete t.deps.produce;
+    const videos: string[] = [];
+    t.deps.renderDiagramVideo = async (input) => {
+      mkdirSync(input.outDir, { recursive: true });
+      videos.push(`${input.name}:${input.diagrams.map((d) => d.n).join(",")}${input.gif ? "+gif" : ""}`);
+      const mp4 = join(input.outDir, `${input.name}.mp4`);
+      writeFileSync(mp4, "mp4");
+      const gif = input.gif ? join(input.outDir, `${input.name}.gif`) : null;
+      if (gif) writeFileSync(gif, "GIF89a");
+      return { mp4, gif, gifNote: null, frames: 1 };
+    };
+    return { ...t, videos };
+  }
+  const rows = (p: any, kind: string) => p.outputs.filter((o: any) => o.kind === kind).map((o: any) => `${o.preset}#${o.diagramN}`).sort();
+
+  it("makes every diagram's post, and a video per diagram at each video size, with a GIF per diagram", async () => {
+    const t = await made({ diagrams: 2 });
+    await t.approve();
+    const p = await t.get();
+    expect([p.state, p.error]).toEqual(["review", null]);
+    expect(t.formats.decks).toEqual([
+      { n: 1, preset: "carousel-4x5" }, { n: 1, preset: "carousel-3x4" },
+      { n: 2, preset: "carousel-4x5" }, { n: 2, preset: "carousel-3x4" },
+    ]);
+    expect(p.outputs.filter((o: any) => o.kind === "pdf" && o.format === "diagram").map((o: any) => `${o.preset}#${o.diagramN}`).sort()).toEqual(["carousel-3x4#1", "carousel-3x4#2", "carousel-4x5#1", "carousel-4x5#2"]);
+    expect(t.videos).toEqual([
+      "carousel-4x5-diagram-1:1+gif", "carousel-3x4-diagram-1:1", "shorts-9x16-diagram-1:1",
+      "carousel-4x5-diagram-2:2+gif", "carousel-3x4-diagram-2:2", "shorts-9x16-diagram-2:2",
+    ]);
+    expect(rows(p, "mp4")).toEqual(["carousel-3x4#1", "carousel-3x4#2", "carousel-4x5#1", "carousel-4x5#2", "shorts-9x16#1", "shorts-9x16#2"]);
+    expect(rows(p, "gif")).toEqual(["carousel-4x5#1", "carousel-4x5#2"]);
+    expect(rows(p, "diagram-slide")).toHaveLength(2 * 2 * 4);
+  });
+
+  it("Continue's comment revises only what isn't in the carousel yet", async () => {
+    const t = await made({
+      diagrams: 2,
+      pause: true,
+      queues: { extract_rules: [[call("extract_rules", { pieceOnly: "Make it simpler.", always: [], settings: {} })]], write_diagram: [diagramCall("D"), diagramCall("D"), diagramCall("D2 simpler")] },
+    });
+    await t.approve();
+    expect(await t.get()).toMatchObject({ state: "carousel" });
+    const before = reqsFor(t.provider, "write_diagram").length;
+    await t.post("/continue", { comment: "Make it simpler." });
+    await whenIdle(t.id);
+    const p = await t.get();
+    expect(p.state).toBe("review");
+    const revisions = reqsFor(t.provider, "write_diagram").slice(before);
+    expect(revisions).toHaveLength(1);
+    expect(textOf(revisions[0])).toContain("Make it simpler.");
+    expect(p.diagrams.map((d: any) => d.title)).toEqual(["D", "D2 simpler"]);
+  });
+
+  it("Continue with one diagram revises nothing but the infographic", async () => {
+    const t = await made({ diagrams: 1, pause: true, queues: { extract_rules: [[call("extract_rules", { pieceOnly: "Simpler.", always: [], settings: {} })]] } });
+    await t.approve();
+    const before = reqsFor(t.provider, "write_diagram").length;
+    expect((await t.post("/continue", { comment: "Simpler." })).statusCode).toBe(200);
+    await whenIdle(t.id);
+    expect((await t.get()).state).toBe("review");
+    expect(reqsFor(t.provider, "write_diagram")).toHaveLength(before);
+  });
+});

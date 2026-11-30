@@ -6,11 +6,12 @@ import type { StudioDeps } from "../library/add";
 import { getImages, getSource } from "../library/store";
 import { getBrand, listRules } from "../style/store";
 import type { Diagram, Infographic, Project } from "../types";
+import { figureNotes, makeDecks } from "./decks";
 import { deriveDiagrams, reviseDiagram } from "./diagrams";
 import { layoutDiagram } from "./layout";
 import { deriveInfographic, reviseInfographic } from "./infographic";
 import { PRESETS, presetsFor } from "./presets";
-import { getDiagrams, getInfographic, getOutputFiles, getSlides, saveDiagrams, saveInfographic, setProgress } from "./projects";
+import { getDiagrams, getInfographic, getOutputFiles, type OutputFile, getSlides, saveDiagrams, saveInfographic, setProgress } from "./projects";
 import type { FitReport } from "./render";
 import { infographicIssues, NO_VISION, reportOnly, reviewDiagrams, reviewInfographic, TOO_DENSE } from "./review";
 import { outDir, projectDir, resolvers, scriptCtx, trackedProvider } from "./runner";
@@ -73,24 +74,23 @@ const lastStills = new Map<number, string[]>();
 // Renders, reviews and stores the infographic and diagram video.
 export const produceFormats: ProduceFn = async (deps, project) => {
   if (project.formats.infographic && getInfographic(deps.db, project.id)) await makeInfographic(deps, project, "full");
-  if (project.formats.diagram && getDiagrams(deps.db, project.id).length) {
+  const diagrams = getDiagrams(deps.db, project.id);
+  if (project.formats.diagram && diagrams.length) {
+    // Posts of diagrams a new plan no longer has go.
+    const current = new Set(diagrams.map((d) => d.n));
+    replaceOutputs(deps.db, project.id, ["diagram-slide", "pdf"], [], (o) => o.format === "diagram" && o.diagramN != null && !current.has(o.diagramN));
+    // Diagram 1's post was made with the carousel (its build-up is in it); the rest are made here.
+    if (project.formats.carousel) {
+      const have = new Set(getOutputFiles(deps.db, project.id).filter((o) => o.kind === "diagram-slide").map((o) => o.diagramN));
+      const todo = diagrams.filter((d) => d.n !== 1 || !have.has(1)).map((d) => d.n);
+      await makeDecks(deps, project, todo, (n) => setProgress(deps.db, project.id, `Making diagram post ${n} of ${diagrams.length}`));
+    }
     const stills = lastStills.get(project.id) ?? (await checkDiagrams(deps, project, "fit"));
     lastStills.delete(project.id);
     await makeDiagramVideo(deps, project, stills);
   }
 };
 
-// "Redrawn from <source>, Figure 3" for a redraw's title card; null (the card says "How it works") for a flow.
-function figureNotes(db: Db, project: Project, diagrams: Diagram[]): (string | null)[] {
-  const images = new Map(getImages(db, project.sourceIds).map((i) => [i.id, i]));
-  return diagrams.map((d) => {
-    const img = d.sourceImageId != null ? images.get(d.sourceImageId) : undefined;
-    if (!img) return null;
-    const source = getSource(db, img.sourceId);
-    const fig = /^(fig(?:ure)?\.?\s*\d+)/i.exec(img.caption ?? "")?.[1];
-    return [`Redrawn from ${source?.title || "the source"}`, fig].filter(Boolean).join(", ");
-  });
-}
 
 const stillsRenderer = async (deps: StudioDeps) => deps.renderDiagramStills ?? (await import("./render")).renderDiagramStills;
 const videoRenderer = async (deps: StudioDeps) => deps.renderDiagramVideo ?? (await import("./render")).renderDiagramVideo;
@@ -146,31 +146,39 @@ export async function checkDiagrams(deps: StudioDeps, project: Project, review: 
 }
 
 /**
- * Renders the video at every diagram size, and the GIF of the first diagram at the first feed size (4:5 or 3:4), then swaps
- * them and the diagrams' stills in for the old video (and any earlier slide animation). Nothing changes if a render fails.
+ * Renders a video per diagram at every diagram size (`<preset>-diagram-<n>.mp4`), and a GIF per diagram at the first feed size
+ * (4:5 or 3:4), then swaps them and the diagrams' stills in for those diagrams' old files. `only` limits it to some diagrams (a redo);
+ * a full run also drops the earlier combined video. Nothing changes if a render fails.
  */
-export async function makeDiagramVideo(deps: StudioDeps, project: Project, stills: string[]): Promise<void> {
+export async function makeDiagramVideo(deps: StudioDeps, project: Project, stills: string[], only?: number[]): Promise<void> {
   const { db } = deps;
-  const diagrams = getDiagrams(db, project.id);
+  const all = getDiagrams(db, project.id);
+  const diagrams = only ? all.filter((d) => only.includes(d.n)) : all;
   const presets = diagramPresets(project);
   const gifAt = presets.find((p) => p === "carousel-4x5" || p === "carousel-3x4");
   const render = await videoRenderer(deps);
   const kit = getBrand(db).kit;
+  const notes = figureNotes(db, project, diagrams);
   const staging = join(projectDir(deps, project.id), "staging-video");
   rmSync(staging, { recursive: true, force: true });
   mkdirSync(staging, { recursive: true });
   try {
-    const made: { preset: (typeof presets)[number]; mp4: string; gif: string | null; gifNote: string | null }[] = [];
-    for (const [k, preset] of presets.entries()) {
-      let shown = -1;
-      const r = await render({
-        diagrams, notes: figureNotes(db, project, diagrams), kit, preset, outDir: staging, motion: getBrand(db).settings.motion, ...resolvers(db), gif: preset === gifAt,
-        onProgress: (share) => {
-          const pct = Math.floor(((k + share) / presets.length) * 100);
-          if (pct >= shown + 5) setProgress(db, project.id, `Making the video (${(shown = pct)}%)`);
-        },
-      });
-      made.push({ preset, ...r });
+    const made: { n: number; preset: (typeof presets)[number]; mp4: string; gif: string | null; gifNote: string | null }[] = [];
+    const total = diagrams.length * presets.length;
+    let done = 0;
+    let shown = -1;
+    for (const [i, d] of diagrams.entries()) {
+      for (const preset of presets) {
+        const r = await render({
+          diagrams: [d], notes: [notes[i]], kit, preset, outDir: staging, motion: getBrand(db).settings.motion, ...resolvers(db), gif: preset === gifAt, name: `${preset}-diagram-${d.n}`,
+          onProgress: (share) => {
+            const pct = Math.floor(((done + share) / total) * 100);
+            if (pct >= shown + 5) setProgress(db, project.id, `Making the videos (${(shown = pct)}%)`);
+          },
+        });
+        made.push({ n: d.n, preset, ...r });
+        done++;
+      }
     }
     const dir = outDir(deps, project.id);
     mkdirSync(dir, { recursive: true });
@@ -179,14 +187,18 @@ export async function makeDiagramVideo(deps: StudioDeps, project: Project, still
       renameSync(from, to);
       return to;
     };
+    // `stills` are in the same order as all the diagrams the check covered.
+    const stillFor = new Map(all.map((d, i) => [d.n, stills[i]]));
     const rows = [
       ...made.flatMap((m) => [
-        { preset: m.preset, kind: "mp4", format: "diagram", path: move(m.mp4) },
-        ...(m.gif ? [{ preset: m.preset, kind: "gif", format: "diagram", path: move(m.gif), note: m.gifNote }] : []),
+        { preset: m.preset, kind: "mp4", format: "diagram", diagramN: m.n, path: move(m.mp4) },
+        ...(m.gif ? [{ preset: m.preset, kind: "gif", format: "diagram", diagramN: m.n, path: move(m.gif), note: m.gifNote }] : []),
       ]),
-      ...stills.map((p, i) => ({ preset: presets[0], kind: "diagram-still", format: "diagram", diagramN: diagrams[i]?.n ?? i + 1, path: move(p) })),
+      ...diagrams.flatMap((d) => (stillFor.get(d.n) ? [{ preset: presets[0], kind: "diagram-still", format: "diagram", diagramN: d.n, path: move(stillFor.get(d.n)!) }] : [])),
     ];
-    replaceOutputs(db, project.id, ["mp4", "gif", "diagram-still"], rows);
+    const ns = diagrams.map((d) => d.n);
+    // A full run replaces every video, still and old combined video; a redo only its diagrams'.
+    replaceOutputs(db, project.id, ["mp4", "gif", "diagram-still"], rows, only ? (o) => o.diagramN != null && ns.includes(o.diagramN) : undefined);
     setProgress(db, project.id, null);
   } finally {
     rmSync(staging, { recursive: true, force: true });
@@ -197,11 +209,17 @@ export async function makeDiagramVideo(deps: StudioDeps, project: Project, still
 const pagesRenderer = async (deps: StudioDeps) => deps.renderInfographic ?? (await import("./render")).renderInfographic;
 
 // Swaps a format's output rows and files for freshly staged ones; files nothing points at any more go.
-export function replaceOutputs(db: Db, projectId: number, kinds: string[], rows: { preset: string; kind: string; format: string; slideN?: number | null; diagramN?: number | null; path: string; note?: string | null }[]): void {
-  const old = getOutputFiles(db, projectId).filter((o) => kinds.includes(o.kind));
+export function replaceOutputs(
+  db: Db,
+  projectId: number,
+  kinds: string[],
+  rows: { preset: string; kind: string; format: string; slideN?: number | null; diagramN?: number | null; path: string; note?: string | null }[],
+  which: (o: OutputFile) => boolean = () => true,
+): void {
+  const old = getOutputFiles(db, projectId).filter((o) => kinds.includes(o.kind) && which(o));
   const keep = new Set(rows.map((r) => r.path));
   db.transaction(() => {
-    db.prepare(`delete from studio_outputs where project_id = ? and kind in (${kinds.map(() => "?").join(", ")})`).run(projectId, ...kinds);
+    for (const o of old) db.prepare("delete from studio_outputs where id = ?").run(o.id);
     const add = db.prepare("insert into studio_outputs (project_id, preset, kind, format, slide_n, diagram_n, path, note, created_at) values (?, ?, ?, ?, ?, ?, ?, ?, ?)");
     for (const r of rows) add.run(projectId, r.preset, r.kind, r.format, r.slideN ?? null, r.diagramN ?? null, r.path, r.note ?? null, now());
   })();
