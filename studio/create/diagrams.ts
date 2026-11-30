@@ -11,7 +11,7 @@ import { traceClaims } from "./trace";
 export const MAX_DIAGRAMS = 5;
 export const MAX_NODES = 12;
 export const STEPS = { min: 2, max: 8 };
-const LIMITS = { label: 6, edgeLabel: 3, caption: 18 };
+const LIMITS = { label: 6, edgeLabel: 3, caption: 18, hook: 20, answer: 25 };
 export const NO_FIGURE_VISION = "Drawn from the figure's description; this model can't see images";
 const FIGURE_WIDTH = 1024;
 
@@ -19,7 +19,7 @@ const wordCount = (s: string) => s.trim().split(/\s+/).filter(Boolean).length;
 const words = (max: number) => z.string().trim().min(1).refine((s) => wordCount(s) <= max, `at most ${max} words`);
 
 const PlanArgs = z.object({
-  diagrams: z.array(z.object({ title: z.string().trim().min(1), sourceImageId: z.number().int().nullish(), focus: z.string().trim().min(1) })).min(1).max(MAX_DIAGRAMS),
+  diagrams: z.array(z.object({ title: z.string().trim().min(1), sourceImageId: z.number().int().nullish(), focus: z.string().trim().min(1), afterSlide: z.number().int().nullish() })).min(1).max(MAX_DIAGRAMS),
 });
 
 const DiagramArgs = z.object({
@@ -28,6 +28,9 @@ const DiagramArgs = z.object({
   edges: z.array(z.object({ from: z.string(), to: z.string(), label: words(LIMITS.edgeLabel).nullish() })).default([]),
   groups: z.array(z.object({ id: z.string().trim().min(1), label: z.string().trim().min(1) })).default([]),
   steps: z.array(z.object({ nodeIds: z.array(z.string()).default([]), edgeIds: z.array(z.number().int()).default([]), caption: words(LIMITS.caption), passageIds: z.array(z.number().int()).default([]) })).min(STEPS.min).max(STEPS.max),
+  hook: words(LIMITS.hook),
+  answer: words(LIMITS.answer),
+  answerPassageIds: z.array(z.number().int()).default([]),
 });
 
 const PLAN_TOOL = {
@@ -46,6 +49,7 @@ const PLAN_TOOL = {
             title: { type: "string" },
             sourceImageId: { type: "number", description: "The figure I<id> to redraw, without the I. Leave out to build a flow from the text." },
             focus: { type: "string", description: "What this diagram explains, in one line." },
+            afterSlide: { type: "number", description: "For the first (strongest) diagram only: the number of the carousel slide whose point it explains; its build-up goes right after it." },
           },
           required: ["title", "focus"],
         },
@@ -94,8 +98,11 @@ const DIAGRAM_TOOL = {
           required: ["nodeIds", "edgeIds", "caption", "passageIds"],
         },
       },
+      hook: { type: "string", description: `Why it matters, for the cover of this diagram's own post: at most ${LIMITS.hook} words, in Yujian's voice.` },
+      answer: { type: "string", description: `What the diagram shows, for the post's closing slide: at most ${LIMITS.answer} words.` },
+      answerPassageIds: { type: "array", items: { type: "number" }, description: "Passages P<id> the answer rests on." },
     },
-    required: ["title", "nodes", "edges", "steps"],
+    required: ["title", "nodes", "edges", "steps", "hook", "answer", "answerPassageIds"],
   },
 };
 
@@ -141,6 +148,7 @@ const SYSTEM = (ctx: ScriptCtx) =>
     `At most ${MAX_NODES} boxes. Labels are at most ${LIMITS.label} words, arrow labels at most ${LIMITS.edgeLabel}, captions at most ${LIMITS.caption}. Every box appears in some step.`,
     "When redrawing a figure, use only the boxes and arrows the figure shows, with its own words for labels. Never add a box the figure or the text doesn't have.",
     "When building a flow from the text, every box and caption must come from the passages; list the passage ids each rests on.",
+    "Each diagram is also a post of its own, told in this order: the hook says why it matters, the first step poses one clear question, the steps reveal what the evidence shows, and the answer closes it before anything new is raised.",
     "Yujian's style rules:",
     rulesText(ctx.rules),
   ].join("\n");
@@ -175,9 +183,9 @@ async function writeOne(provider: ModelProvider, ctx: ScriptCtx, plan: { title: 
       const claim: Claim = { text: s.caption, kind: "fact", passageIds: s.passageIds, status: "traced", reason: null, keptAt: null };
       return { nodeIds: s.nodeIds, edgeIds: s.edgeIds, caption: s.caption, claim: traceClaims([claim], s.caption, ctx.passages, null)[0] };
     }),
-    hook: d.title,
-    answer: d.steps.at(-1)!.caption,
-    answerClaim: { text: d.steps.at(-1)!.caption, kind: "fact", passageIds: d.steps.at(-1)!.passageIds, status: "traced", reason: null, keptAt: null },
+    hook: d.hook,
+    answer: d.answer,
+    answerClaim: traceClaims([{ text: d.answer, kind: "fact", passageIds: d.answerPassageIds, status: "traced", reason: null, keptAt: null }], d.answer, ctx.passages, null)[0],
     placeAfter: null,
     issues: [],
   };
@@ -194,7 +202,7 @@ export async function deriveDiagrams(provider: ModelProvider, ctx: ScriptCtx, sl
   const known = new Set(images.map((i) => i.id));
   const plans = await callTool(provider, {
     system: [
-      "You pick the diagrams for a short video that explains how the material in Yujian's carousel works: 1 to 3, one per distinct mechanism.",
+      `You pick the diagrams that explain how the material in Yujian's carousel works: 1 to ${MAX_DIAGRAMS}, one per distinct mechanism. Each becomes a post of its own and a short video; list the strongest first, and say which carousel slide it explains.`,
       "Prefer redrawing a source figure that shows a structure (an architecture, a pipeline, a loop). Build a flow from the text when no figure shows the mechanism.",
       "Never pick a chart or results table to redraw.",
       "Yujian's style rules (follow the ones about animations when choosing and ordering the diagrams):",
@@ -221,7 +229,9 @@ export async function deriveDiagrams(provider: ModelProvider, ctx: ScriptCtx, sl
   const out: Diagram[] = [];
   for (const [i, plan] of plans.entries()) {
     const d = await writeOne(provider, ctx, { ...plan, sourceImageId: plan.sourceImageId ?? null }, images, vision, note ? [`Yujian's note: ${note}`] : []);
-    out.push({ ...d, n: i + 1 });
+    // The strongest diagram (listed first) is built up inside the main carousel, after the slide it explains.
+    const after = i === 0 && plan.afterSlide != null && slides.some((sl) => sl.n === plan.afterSlide) ? plan.afterSlide : null;
+    out.push({ ...d, n: i + 1, placeAfter: after });
   }
   return out;
 }
@@ -237,5 +247,6 @@ export async function reviseDiagram(provider: ModelProvider, ctx: ScriptCtx, d: 
   ]);
   // A caption Yujian kept stays kept while its words are unchanged.
   const kept = new Map(d.steps.filter((s) => s.claim.status === "kept").map((s) => [s.caption, s.claim]));
-  return { ...next, n: d.n, steps: next.steps.map((s) => (kept.has(s.caption) ? { ...s, claim: kept.get(s.caption)! } : s)) };
+  const answerClaim = d.answerClaim.status === "kept" && d.answerClaim.text === next.answer ? d.answerClaim : next.answerClaim;
+  return { ...next, n: d.n, placeAfter: d.placeAfter, answerClaim, steps: next.steps.map((s) => (kept.has(s.caption) ? { ...s, claim: kept.get(s.caption)! } : s)) };
 }

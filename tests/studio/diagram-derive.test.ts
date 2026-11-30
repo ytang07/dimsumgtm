@@ -40,6 +40,9 @@ const loop = (extra: Record<string, unknown> = {}) => ({
     { nodeIds: ["t"], edgeIds: [], caption: "The model writes a thought about what to do next.", passageIds: [11] },
     { nodeIds: ["a", "o"], edgeIds: [0, 1, 2], caption: "It acts, reads the observation, and thinks again.", passageIds: [11] },
   ],
+  hook: "Models that only think make facts up.",
+  answer: "ReAct interleaves reasoning traces and actions, so each step is grounded.",
+  answerPassageIds: [11],
   ...extra,
 });
 const plan = (items: unknown[]) => call("plan_diagrams", { diagrams: items });
@@ -96,6 +99,36 @@ describe("deriveDiagrams", () => {
     await expect(deriveDiagrams(provider, ctx, slides, images, null, true)).rejects.toThrow(/Couldn't get a usable diagram/);
     // The retry quotes what was wrong with the first answer.
     expect(JSON.stringify(provider.requests[2])).toMatch(/nodes.*12|12.*nodes/);
+  });
+});
+
+describe("posts: hooks, answers and placement", () => {
+  it("stores each diagram's hook and traced answer, and places the strongest one after a carousel slide", async () => {
+    const provider = scriptedProvider([[plan([{ title: "The ReAct loop", sourceImageId: null, focus: "f", afterSlide: 1 }, { title: "Second", sourceImageId: null, focus: "g", afterSlide: 1 }])], [call("write_diagram", loop())], [call("write_diagram", loop({ answer: "It scored 99% everywhere.", answerPassageIds: [11] }))]]);
+    const [a, b] = await deriveDiagrams(provider, ctx, slides, images, null, true);
+    expect(a).toMatchObject({ hook: "Models that only think make facts up.", answer: "ReAct interleaves reasoning traces and actions, so each step is grounded.", placeAfter: 1 });
+    expect(a.answerClaim).toMatchObject({ status: "traced", passageIds: [11] });
+    expect(b.placeAfter).toBeNull();
+    expect(b.answerClaim).toMatchObject({ status: "flagged", reason: "Number not in source: 99%" });
+    expect(provider.requests[1].system).toContain("why it matters");
+  });
+
+  it("drops a placement that isn't a carousel slide", async () => {
+    const provider = scriptedProvider([[plan([{ title: "L", sourceImageId: null, focus: "f", afterSlide: 42 }])], [call("write_diagram", loop())]]);
+    expect((await deriveDiagrams(provider, ctx, slides, images, null, true))[0].placeAfter).toBeNull();
+  });
+
+  it("plans up to five diagrams", async () => {
+    const five = Array.from({ length: 5 }, (_, i) => ({ title: `D${i}`, sourceImageId: null, focus: "f" }));
+    const provider = scriptedProvider([[plan(five)], [call("write_diagram", loop())]]);
+    expect(await deriveDiagrams(provider, ctx, slides, images, null, true)).toHaveLength(5);
+  });
+
+  it("asks again for a hook that runs too long", async () => {
+    const provider = scriptedProvider([[plan([{ title: "L", sourceImageId: null, focus: "f" }])], [call("write_diagram", loop({ hook: "word ".repeat(30) }))], [call("write_diagram", loop())]]);
+    const [d] = await deriveDiagrams(provider, ctx, slides, images, null, true);
+    expect(d.hook).toBe("Models that only think make facts up.");
+    expect(JSON.stringify(provider.requests[2])).toContain("hook");
   });
 });
 

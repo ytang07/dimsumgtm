@@ -254,7 +254,7 @@ describe("planning the diagrams", () => {
     const t = await setup(
       {
         plan_diagrams: [[call("plan_diagrams", { diagrams: [{ title: "The eval loop", focus: "how evals run" }] })]],
-        write_diagram: [(req) => [call("write_diagram", { title: "The eval loop", nodes: [{ id: "e", label: "Evals", kind: "process", passageIds: passageIdsIn(req) }, { id: "r", label: "Errors", kind: "output", passageIds: passageIdsIn(req) }], edges: [{ from: "e", to: "r" }], steps: steps(passageIdsIn(req)) })]],
+        write_diagram: [(req) => [call("write_diagram", { hook: "Evals matter.", answer: "Evals ran in a loop.", title: "The eval loop", nodes: [{ id: "e", label: "Evals", kind: "process", passageIds: passageIdsIn(req) }, { id: "r", label: "Errors", kind: "output", passageIds: passageIdsIn(req) }], edges: [{ from: "e", to: "r" }], steps: steps(passageIdsIn(req)) })]],
       },
       { formats: { carousel: true, infographic: false, diagram: true } },
     );
@@ -273,7 +273,7 @@ describe("making the diagram video", () => {
     { nodeIds: ["r"], edgeIds: [0], caption: "Errors fell across runs.", passageIds: ids },
   ];
   const diagram = (title: string, label = "Errors") => (req: any) => [
-    call("write_diagram", { title, nodes: [{ id: "e", label: "Evals", kind: "process", passageIds: passageIdsIn(req) }, { id: "r", label, kind: "output", passageIds: passageIdsIn(req) }], edges: [{ from: "e", to: "r" }], steps: steps(passageIdsIn(req)) }),
+    call("write_diagram", { hook: "Evals matter.", answer: "Evals ran in a loop.", title, nodes: [{ id: "e", label: "Evals", kind: "process", passageIds: passageIdsIn(req) }, { id: "r", label, kind: "output", passageIds: passageIdsIn(req) }], edges: [{ from: "e", to: "r" }], steps: steps(passageIdsIn(req)) }),
   ];
   async function made(queues: Record<string, any[]>, presets: string[] = ["carousel-4x5", "carousel-3x4", "shorts-9x16"]) {
     const t = await setup(
@@ -401,7 +401,7 @@ describe("what the visual checks are told", () => {
       {
         write_infographic: [(req) => [call("write_infographic", { title: "T", points: ["A", "B", "C"].map((l) => ({ label: l, text: "Evals ran in a loop.", claims: [{ text: "Evals ran in a loop", kind: "fact", passageIds: passageIdsIn(req) }] })) })]],
         plan_diagrams: [[call("plan_diagrams", { diagrams: [{ title: "Loop", focus: "f" }] })]],
-        write_diagram: [(req) => [call("write_diagram", { title: "Loop", nodes: [{ id: "e", label: "Evals", kind: "process", passageIds: passageIdsIn(req) }, { id: "r", label: "Errors", kind: "output", passageIds: passageIdsIn(req) }], edges: [{ from: "e", to: "r" }], steps: [{ nodeIds: ["e"], edgeIds: [], caption: "Evals ran in a loop.", passageIds: passageIdsIn(req) }, { nodeIds: ["r"], edgeIds: [0], caption: "Errors fell.", passageIds: passageIdsIn(req) }] })]],
+        write_diagram: [(req) => [call("write_diagram", { hook: "Evals matter.", answer: "Evals ran in a loop.", title: "Loop", nodes: [{ id: "e", label: "Evals", kind: "process", passageIds: passageIdsIn(req) }, { id: "r", label: "Errors", kind: "output", passageIds: passageIdsIn(req) }], edges: [{ from: "e", to: "r" }], steps: [{ nodeIds: ["e"], edgeIds: [], caption: "Evals ran in a loop.", passageIds: passageIdsIn(req) }, { nodeIds: ["r"], edgeIds: [0], caption: "Errors fell.", passageIds: passageIdsIn(req) }] })]],
       },
       { formats: { carousel: true, infographic: true, diagram: true } },
     );
@@ -467,7 +467,7 @@ describe("final review fixes", () => {
     const tall = (req: any) => {
       const ids = passageIdsIn(req);
       const nodes = Array.from({ length: 9 }, (_, i) => ({ id: `s${i}`, label: `Step ${i} of the long pipeline`, kind: "process", passageIds: ids }));
-      return [call("write_diagram", { title: "Tall", nodes, edges: nodes.slice(1).map((n, i) => ({ from: nodes[i].id, to: n.id })), steps: [{ nodeIds: nodes.slice(0, 5).map((n) => n.id), edgeIds: [], caption: "Evals ran in a loop.", passageIds: ids }, { nodeIds: nodes.slice(5).map((n) => n.id), edgeIds: [], caption: "Errors fell.", passageIds: ids }] })];
+      return [call("write_diagram", { hook: "Evals matter.", answer: "Evals ran in a loop.", title: "Tall", nodes, edges: nodes.slice(1).map((n, i) => ({ from: nodes[i].id, to: n.id })), steps: [{ nodeIds: nodes.slice(0, 5).map((n) => n.id), edgeIds: [], caption: "Evals ran in a loop.", passageIds: ids }, { nodeIds: nodes.slice(5).map((n) => n.id), edgeIds: [], caption: "Errors fell.", passageIds: ids }] })];
     };
     const t = await setup(
       { plan_diagrams: [[call("plan_diagrams", { diagrams: [{ title: "Tall", focus: "f" }] })]], write_diagram: [tall] },
