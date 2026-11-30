@@ -5,7 +5,6 @@ import { api, type Rule } from "../../api";
 export function SavedRules({ rules, onUndone }: { rules: Rule[]; onUndone: (id: number) => void }) {
   const [busy, setBusy] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
-  if (!rules.length) return null;
   const undo = async (r: Rule) => {
     setError(null);
     setBusy(r.id);

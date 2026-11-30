@@ -83,7 +83,7 @@ export function ScriptCheckin(props: {
   const keep = (n: number, claim: number) =>
     act("keep", async () => {
       const r = await api.post<{ slides: Slide[] }>(`/api/studio/projects/${project.id}/slides/${n}/keep`, { claim });
-      setFlagged((f) => f.filter((x) => !(x.n === n && x.claim === project.slides[n - 1]?.claims[claim]?.text)));
+      setFlagged((f) => f.filter((x) => !(x.n === n && x.claim === project.slides.find((s) => s.n === n)?.claims[claim]?.text)));
       props.onSlides(r.slides, false, Date.now());
     });
   const sendComment = () =>

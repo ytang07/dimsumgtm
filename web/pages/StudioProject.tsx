@@ -23,6 +23,7 @@ const LEAVE = "You have unsaved edits to the script. Leave without saving them?"
 export function StudioProject({ id }: { id: number }) {
   const [data, setData] = useState<ProjectDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
   const [kick, setKick] = useState(0);
   const [sources, setSources] = useState<SourceDetail[]>([]);
   const [savedRules, setSavedRules] = useState<Rule[]>([]);
@@ -94,7 +95,6 @@ export function StudioProject({ id }: { id: number }) {
     };
     // Capture runs before the router's own listener, so a "stay" can stop it.
     const hash = (e: HashChangeEvent) => {
-      console.log("DEBUGHASH", dirty.current);
       if (!dirty.current || confirm(LEAVE)) return;
       e.stopImmediatePropagation();
       history.replaceState(null, "", e.oldURL);
@@ -136,12 +136,13 @@ export function StudioProject({ id }: { id: number }) {
   }
 
   const retry = async () => {
+    setActionError(null);
     setRetrying(true);
     try {
       await api.post(`/api/studio/projects/${data.id}/retry`);
       refresh();
     } catch (e) {
-      setError((e as Error).message);
+      setActionError((e as Error).message);
     } finally {
       setRetrying(false);
     }
@@ -182,6 +183,7 @@ export function StudioProject({ id }: { id: number }) {
         {data.state === "failed" && (
           <div className="notice fail stack" role="alert">
             <p>{data.error ?? "Something went wrong."}</p>
+            {actionError && <p>Retry didn't start: {actionError}</p>}
             <div>
               <button type="button" className="primary" disabled={retrying} onClick={() => void retry()}>{retrying ? "Retrying…" : "Retry"}</button>
             </div>
@@ -203,7 +205,6 @@ export function StudioProject({ id }: { id: number }) {
             onSavedRules={addRules}
             onApproved={refresh}
             onDirty={(d) => {
-              console.log("DEBUGDIRTY", d);
               dirty.current = d;
             }}
           />
