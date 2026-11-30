@@ -231,7 +231,7 @@ function dropAnimation(db: Db, projectId: number): void {
 
 /**
  * Renders the MP4 and GIF of the project's slides at its first preset and swaps them in. Runs inside the caller's project lock.
- * Never throws: on failure the old animation is dropped and the returned message (also left in progress) says why.
+ * Never throws: on failure the previous animation stays and the returned message (also left in progress) says why.
  */
 export async function animateProject(deps: StudioDeps, projectId: number): Promise<string | null> {
   const { db } = deps;
@@ -269,18 +269,17 @@ export async function animateProject(deps: StudioDeps, projectId: number): Promi
     setProgress(db, projectId, null);
     return null;
   } catch (err) {
-    dropAnimation(db, projectId);
+    // The previous animation (if any) is still of these slides: callers drop it first whenever the slides change.
     const failure = `Animation failed: ${(err as Error).message || String(err)}`;
     setProgress(db, projectId, failure);
     return failure;
   }
 }
 
-// After the slides changed: a fresh animation when the project wants one, otherwise none (an old one would be out of date).
-async function refreshAnimation(deps: StudioDeps, project: Project): Promise<string | null> {
-  if (project.animate) return animateProject(deps, project.id);
+// After the slides changed, the old animation is out of date: it goes, and a fresh one is made when the project wants one.
+async function refreshAnimation(deps: StudioDeps, project: Project): Promise<void> {
   dropAnimation(deps.db, project.id);
-  return null;
+  if (project.animate) await animateProject(deps, project.id);
 }
 
 // A slide the review changed whose claims no longer trace is shown at check-in 3 instead of blocking it.
@@ -341,9 +340,9 @@ async function render(deps: StudioDeps, project: Project, _opts: StageOpts) {
     slides = saveSlides(db, id, slides.map((s) => withSourceNote(s, problems.filter((p) => p.n === s.n).map((p) => p.issue))));
     await writeOutputs(deps, id, slides.length, rendered, staging);
   });
-  // The PNGs and PDF stand on their own: a failed animation is shown at check-in 3, not a failed render.
-  const failure = await refreshAnimation(deps, project);
-  setState(db, id, "review", { progress: failure ?? undefined });
+  // The PNGs and PDF stand on their own: check-in 3 opens now, and the animation follows (a failure is shown there, not as a failed render).
+  setState(db, id, "review");
+  await refreshAnimation(deps, project);
 }
 
 // Check-in 3: revises slide n from Yujian's comment, re-renders what changed for every preset and rebuilds the PDFs.
@@ -357,17 +356,17 @@ export async function redoSlide(deps: StudioDeps, project: Project, n: number, i
     const fresh = await renderInto(deps, staging, next, rendered, changed);
     const found = deterministicIssues(next, fresh, getBrand(db).kit);
     const saved = saveSlides(db, project.id, next.map((s) => (changed.has(s.n) ? withSourceNote(s, [...new Set(found.filter((p) => p.n === s.n).map((p) => p.issue))], true) : s)));
+    if (changed.size) dropAnimation(db, project.id); // out of date now; made again in the background, after the redo returns
     await writeOutputs(deps, project.id, saved.length, rendered, staging);
     return saved;
   });
-  if (changed.size) dropAnimation(db, project.id); // made again in the background, after the redo returns
   return saved;
 }
 
-// Animates in the background under the project lock, unless the project wants no animation, already has one, or is busy.
-export function startAnimation(deps: StudioDeps, projectId: number): boolean {
+// Animates in the background under the project lock, unless the project wants no animation, is busy, or (without `again`) already has one.
+export function startAnimation(deps: StudioDeps, projectId: number, again = false): boolean {
   const project = getProject(deps.db, projectId);
-  if (!project?.animate || isBusy(projectId) || animationPaths(deps.db, projectId).length) return false;
+  if (!project?.animate || isBusy(projectId) || (!again && animationPaths(deps.db, projectId).length)) return false;
   void exclusive(projectId, () => animateProject(deps, projectId)).catch(() => {});
   return true;
 }

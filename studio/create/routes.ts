@@ -1,4 +1,4 @@
-import { createReadStream, existsSync, readFileSync } from "node:fs";
+import { createReadStream, existsSync, readFileSync, statSync } from "node:fs";
 import { zipSync, type Zippable } from "fflate";
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { now } from "../../server/db/client";
@@ -212,10 +212,12 @@ export async function projectRoutes(app: FastifyInstance, deps: StudioDeps) {
         savedRules = applyExtracted(db, extracted, { projectId: project.id, checkin: 3 });
         // A comment that's only a standing rule still applies to this slide.
         const saved = await redoSlide(deps, getProject(db, project.id)!, n, extracted.pieceOnly.trim() || comment);
-        return { slides: saved, savedRules };
+        return { slides: saved, savedRules, motionChanged: !!extracted.settings.motion && Object.keys(extracted.settings.motion).length > 0 };
       });
-      const animating = startAnimation(deps, project.id);
-      return { ...done, outputs: getOutputs(db, project.id), animating };
+      // New slides need a new animation; so does a comment that changed how animations move ("slower, no zoom").
+      const { motionChanged, ...rest } = done;
+      const animating = startAnimation(deps, project.id, motionChanged);
+      return { ...rest, outputs: getOutputs(db, project.id), animating };
     } catch (err) {
       if (err instanceof BusyError) return reply.code(409).send({ error: BUSY });
       return reply.code(502).send({ error: (err as Error).message, savedRules });
@@ -267,7 +269,19 @@ export async function projectRoutes(app: FastifyInstance, deps: StudioDeps) {
   app.get<{ Params: { id: string; outputId: string } }>("/api/studio/projects/:id/outputs/:outputId", async (req, reply) => {
     const out = getOutputFiles(db, Number(req.params.id)).find((o) => o.id === Number(req.params.outputId));
     if (!out || !existsSync(out.path)) return reply.code(404).send({ error: "Not found" });
-    return reply.type(MIME[out.kind]).send(createReadStream(out.path));
+    // Byte ranges, so video players (Safari's in particular) can play and seek the MP4.
+    const size = statSync(out.path).size;
+    reply.type(MIME[out.kind]).header("accept-ranges", "bytes");
+    const range = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range ?? "");
+    if (!range || (!range[1] && !range[2])) return reply.header("content-length", size).send(createReadStream(out.path));
+    const start = range[1] ? Number(range[1]) : Math.max(0, size - Number(range[2]));
+    const end = range[1] && range[2] ? Math.min(Number(range[2]), size - 1) : size - 1;
+    if (start >= size || start > end) return reply.code(416).header("content-range", `bytes */${size}`).send();
+    return reply
+      .code(206)
+      .header("content-range", `bytes ${start}-${end}/${size}`)
+      .header("content-length", end - start + 1)
+      .send(createReadStream(out.path, { start, end }));
   });
 
   app.get<{ Params: { id: string } }>("/api/studio/projects/:id/download", async (req, reply) => {

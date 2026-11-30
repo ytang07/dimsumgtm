@@ -416,14 +416,12 @@ describe("animation", () => {
       revise_slides: [revise(3, "Loops win.")],
     });
     await t.approve();
-    const first = (await t.get()).outputs.find((o: any) => o.kind === "mp4");
     const res = await t.post("/slides/3/redo", { comment: "Punchier." });
     expect(res.statusCode).toBe(200);
     expect(res.json().animating).toBe(true);
     await whenIdle(t.id);
     const p = await t.get();
     const mp4 = p.outputs.find((o: any) => o.kind === "mp4");
-    expect(mp4.id).not.toBe(first.id);
     expect((await t.app.inject({ url: `/api/studio/projects/${t.id}/outputs/${mp4.id}` })).body).toBe("mp4 2");
     expect(t.anim.calls[1].slides[2].slots.body).toBe("Loops win.");
     // A full re-render animates again, and only the newest files stay in out/.
@@ -432,6 +430,67 @@ describe("animation", () => {
     const out = readdirSync(join(t.config.studioDir, "projects", String(t.id), "out"));
     expect(out.filter((f) => f.endsWith(".mp4") || f.endsWith(".gif")).sort()).toEqual(["carousel-4x5.gif", "carousel-4x5.mp4"]);
     expect(t.anim.calls).toHaveLength(3);
+  });
+
+  it("serves the MP4 in byte ranges, so players can seek", async () => {
+    const t = await setup({});
+    await t.approve();
+    const mp4 = (await t.get()).outputs.find((o: any) => o.kind === "mp4");
+    const url = `/api/studio/projects/${t.id}/outputs/${mp4.id}`;
+    const whole = await t.app.inject({ url });
+    expect(whole.headers).toMatchObject({ "accept-ranges": "bytes", "content-length": "5" });
+    const part = await t.app.inject({ url, headers: { range: "bytes=1-3" } });
+    expect(part.statusCode).toBe(206);
+    expect(part.headers["content-range"]).toBe("bytes 1-3/5");
+    expect(part.body).toBe("p4 ");
+    expect((await t.app.inject({ url, headers: { range: "bytes=-2" } })).body).toBe(" 1");
+    expect((await t.app.inject({ url, headers: { range: "bytes=9-" } })).statusCode).toBe(416);
+  });
+
+  it("Make animation doesn't re-render the slides, and a failed re-make keeps the animation it had", async () => {
+    const t = await setup({});
+    await t.approve();
+    const stills = t.stub.calls.length;
+    t.anim.fail.message = "Chrome crashed";
+    await t.post("/animate");
+    await whenIdle(t.id);
+    const p = await t.get();
+    expect(p.progress).toBe("Animation failed: Chrome crashed");
+    expect(animation(p)).toHaveLength(2);
+    expect((await t.app.inject({ url: `/api/studio/projects/${t.id}/outputs/${p.outputs.find((o: any) => o.kind === "mp4").id}` })).body).toBe("mp4 1");
+    expect(t.stub.calls).toHaveLength(stills);
+  });
+
+  it("refuses a redo while the animation is being made", async () => {
+    const t = await setup({});
+    await t.approve();
+    let release!: () => void;
+    const slow = new Promise<void>((r) => (release = r));
+    const inner = t.deps.animate;
+    t.deps.animate = async (input) => {
+      await slow;
+      return inner(input);
+    };
+    await t.post("/animate");
+    expect((await t.post("/slides/2/redo", { comment: "Shorter." })).statusCode).toBe(409);
+    expect((await t.post("/rerender")).statusCode).toBe(409);
+    expect((await t.post("/finish")).statusCode).toBe(409);
+    release();
+    await whenIdle(t.id);
+  });
+
+  it("a comment that only changes how animations move makes the animation again", async () => {
+    const t = await setup({
+      extract_rules: [[call("extract_rules", { pieceOnly: "", always: [{ text: "Animations slower, no zoom.", replaces: [] }], settings: { motion: { speed: "slow", emphasis: false } } })]],
+      revise_slides: [(req) => [call("revise_slides", { slides: withN(raw(passageIdsIn(req))) })]],
+    });
+    await t.approve();
+    const res = await t.post("/slides/2/redo", { comment: "Slower animations from now on, no zoom." });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().animating).toBe(true);
+    await whenIdle(t.id);
+    expect(t.anim.calls.at(-1)!.motion).toMatchObject({ speed: "slow", emphasis: false });
+    expect(animation(await t.get())).toHaveLength(2);
   });
 
   it("on boot, a project cut off while animating says so and keeps its slides", async () => {

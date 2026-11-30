@@ -56,7 +56,7 @@ export async function extractRules(provider: ModelProvider, comment: string, act
     '"always" is only for what Yujian states as a general preference ("always", "never", "from now on", or a style or format statement not tied to this piece\'s content). Everything else goes in pieceOnly.',
     "Write each rule as a short, self-contained sentence.",
     '"replaces" lists the ids of the active rules on the same subject as the new rule, so the old one is retired.',
-    '"settings" is filled only when a rule sets words per slide, slide count or default presets.',
+    '"settings" is filled only when a rule sets words per slide, slide count, default presets or the animation (motion).',
     '"settings.motion" is filled when a rule is about the animation: its pace (speed), how text enters (entrance), transitions between slides, or zoom/emphasis.',
     "Active rules:",
     active.length ? active.map((r) => `[#${r.id}] ${r.text}`).join("\n") : "(none)",
