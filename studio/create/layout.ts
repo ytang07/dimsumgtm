@@ -39,7 +39,7 @@ const elk = new ELK();
 
 /**
  * Lays the diagram out top to bottom with ELK's layered algorithm, then scales it to fill the frame's diagram area (growing a small one up to 1.8×) and centres it.
- * When fitting would take labels below 22 px (at 1080 wide) the layout is marked dense and kept at that size.
+ * When fitting takes labels below 22 px (at 1080 wide) the layout is marked dense; it still fits the frame.
  */
 export async function layoutDiagram(d: Diagram, size: { width: number; height: number }): Promise<Laid> {
   const s = Math.min(size.width, size.height) / 1080;
@@ -109,9 +109,9 @@ export async function layoutDiagram(d: Diagram, size: { width: number; height: n
   const area = diagramArea(size);
   const gw = out.width ?? 1;
   const gh = out.height ?? 1;
-  let scale = Math.min(MAX_SCALE, area.w / gw, area.h / gh);
+  // A diagram that only fits with labels under the readable minimum is flagged as dense, but still drawn whole, never clipped.
+  const scale = Math.min(MAX_SCALE, area.w / gw, area.h / gh);
   const dense = scale * FONT < MIN_FONT;
-  if (dense) scale = MIN_FONT / FONT;
   const ox = area.x + (area.w - gw * scale) / 2;
   const oy = area.y + Math.max(0, (area.h - gh * scale) / 2);
   const place = <T extends Rect>(r: T): T => ({ ...r, x: ox + r.x * scale, y: oy + r.y * scale, w: r.w * scale, h: r.h * scale });

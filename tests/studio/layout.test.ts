@@ -38,7 +38,10 @@ describe("layoutDiagram", () => {
     const edges = [...a.flatMap((x) => b.map((y): [string, string] => [x.id, y.id])), ...b.flatMap((x) => c.map((y): [string, string] => [x.id, y.id]))];
     const laid = await layoutDiagram(diagram([...a, ...b, ...c], edges), { width: 1080, height: 1350 });
     expect(laid.dense).toBe(true);
-    expect(laid.font * laid.scale).toBeCloseTo(22, 5);
+    // Flagged as too dense, but still drawn whole: smaller than the readable minimum rather than clipped.
+    expect(laid.font * laid.scale).toBeLessThan(22);
+    const area = diagramArea({ width: 1080, height: 1350 });
+    for (const n of laid.nodes) expect(inside(n, area), n.id).toBe(true);
   });
 
   it("draws groups around their boxes", async () => {
