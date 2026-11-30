@@ -10,10 +10,11 @@ const inside = (r: { x: number; y: number; w: number; h: number }, a: { x: numbe
   r.x >= a.x - 0.5 && r.y >= a.y - 0.5 && r.x + r.w <= a.x + a.w + 0.5 && r.y + r.h <= a.y + a.h + 0.5;
 
 describe("layoutDiagram", () => {
-  it("lays a short chain top to bottom at full size, inside the diagram area", async () => {
+  it("lays a short chain top to bottom, grown to fill the frame, inside the diagram area", async () => {
     const size = { width: 1080, height: 1920 };
     const laid = await layoutDiagram(diagram(["Question", "Thought", "Action", "Answer"].map((l) => node(l)), [["Question", "Thought"], ["Thought", "Action"], ["Action", "Answer"]]), size);
-    expect(laid.scale).toBe(1);
+    expect(laid.scale).toBeGreaterThan(1);
+    expect(laid.scale).toBeLessThanOrEqual(1.8);
     expect(laid.dense).toBe(false);
     const area = diagramArea(size);
     for (const n of laid.nodes) expect(inside(n, area), n.id).toBe(true);

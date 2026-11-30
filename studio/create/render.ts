@@ -1,14 +1,17 @@
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { bundle } from "@remotion/bundler";
-import { ensureBrowser, openBrowser, renderStill, selectComposition, type HeadlessBrowser } from "@remotion/renderer";
+import { ensureBrowser, openBrowser, renderMedia, renderStill, selectComposition, type HeadlessBrowser } from "@remotion/renderer";
 import { PDFDocument } from "pdf-lib";
 import type { BrandKit, FontChoice } from "../style/store";
 import type { FitReport } from "../templates/fit";
+import type { Motion } from "../style/motion";
+import type { DiagramVideoProps } from "../templates/diagram/DiagramVideo";
 import type { OnePagerProps } from "../templates/OnePager";
 import type { SlideProps } from "../templates/Slide";
-import type { Infographic, PresetId, Slide } from "../types";
+import type { Diagram, Infographic, PresetId, Slide } from "../types";
+import { layoutDiagram } from "./layout";
 import { serveFiles } from "./assetServer";
 import { PRESETS } from "./presets";
 
@@ -138,6 +141,83 @@ export const renderInfographic: InfographicFn = (input) =>
     const props: OnePagerProps = { info: { title, subtitle, points, stat, take, credits }, brand: ctx.brand, preset: { width: PRESETS[input.preset].width, height: PRESETS[input.preset].height } };
     const path = join(input.outDir, `${input.preset}-infographic.png`);
     return { path, fit: await still(ctx, "OnePager", props as unknown as Record<string, unknown>, path, input.scale ?? 1, "The infographic") };
+  });
+
+export type DiagramInput = Pick<RenderInput, "kit" | "preset" | "outDir" | "resolveAsset"> & { diagrams: Diagram[]; notes: (string | null)[]; motion: Motion };
+export type DiagramVideoResult = { mp4: string; gif: string | null; gifNote: string | null; frames: number };
+export type DiagramVideoFn = (input: DiagramInput & { onProgress?: (share: number) => void; gif: boolean }, gifLimit?: number) => Promise<DiagramVideoResult>;
+export type DiagramStillsFn = (input: DiagramInput) => Promise<string[]>;
+
+export const MP4_FPS = 30;
+// The GIF plays at 24 fps keeping every 2nd frame: 12 fps.
+const GIF_FPS = 24;
+const GIF_EVERY = 2;
+export const GIF_WIDTHS = [720, 540];
+export const GIF_LIMIT = 15 * 1024 * 1024;
+const MP4_SHARE = 0.8;
+
+// The diagrams laid out for this preset's frame, with what the brand needs, as DiagramVideo props.
+async function videoProps(input: DiagramInput, brand: SlideProps["brand"], extra: Pick<DiagramVideoProps, "fps" | "outro" | "still">, only?: number[]): Promise<DiagramVideoProps> {
+  const size = { width: PRESETS[input.preset].width, height: PRESETS[input.preset].height };
+  const picked = (only ?? input.diagrams.map((_, i) => i)).map((i) => ({ d: input.diagrams[i], note: input.notes[i] ?? null }));
+  const diagrams = await Promise.all(picked.map(async (x) => ({ ...x, laid: await layoutDiagram(x.d, size) })));
+  return { diagrams, brand, preset: size, motion: input.motion, ...extra };
+}
+
+const noFigures = (id: number): string => {
+  throw new Error(`The diagrams have no figure ${id}.`);
+};
+
+/**
+ * Renders the diagrams as `<preset>.mp4` (h264, 30 fps, with the outro) and, when asked, `<preset>.gif` of the first diagram alone
+ * (12 fps, 720 px wide; one over the limit is made again at 540 px, then kept with a note).
+ */
+export const renderDiagramVideo: DiagramVideoFn = (input, gifLimit = GIF_LIMIT) =>
+  withSlides({ ...input, slides: [], resolveImage: noFigures }, async ({ serveUrl, browser, brand }) => {
+    const report = (from: number, span: number) => (p: { progress: number }) => input.onProgress?.(from + span * p.progress);
+    const media = async (props: DiagramVideoProps) => {
+      const inputProps = props as unknown as Record<string, unknown>;
+      return { inputProps, composition: await selectComposition({ serveUrl, id: "DiagramVideo", inputProps, puppeteerInstance: browser }) };
+    };
+    const mp4 = join(input.outDir, `${input.preset}.mp4`);
+    const video = await media(await videoProps(input, brand, { fps: MP4_FPS, outro: true }));
+    await renderMedia({ ...video, serveUrl, codec: "h264", outputLocation: mp4, puppeteerInstance: browser, onProgress: report(0, input.gif ? MP4_SHARE : 1) });
+
+    let gif: string | null = null;
+    let size = 0;
+    if (input.gif && input.diagrams.length) {
+      gif = join(input.outDir, `${input.preset}.gif`);
+      const loop = await media(await videoProps(input, brand, { fps: GIF_FPS, outro: false }, [0]));
+      const width = PRESETS[input.preset].width;
+      for (const [k, w] of GIF_WIDTHS.entries()) {
+        const span = (1 - MP4_SHARE) / GIF_WIDTHS.length;
+        rmSync(gif, { force: true });
+        await renderMedia({
+          ...loop, serveUrl, codec: "gif", outputLocation: gif, puppeteerInstance: browser, everyNthFrame: GIF_EVERY, numberOfGifLoops: null,
+          scale: Math.min(1, w / width), onProgress: report(MP4_SHARE + span * k, span),
+        });
+        size = statSync(gif).size;
+        if (size <= gifLimit) break;
+      }
+    }
+    input.onProgress?.(1);
+    const gifNote = gif && size > gifLimit ? `GIF is ${(size / 1024 / 1024).toFixed(1)} MB, over the ${Math.round(gifLimit / 1024 / 1024)} MB target.` : null;
+    return { mp4, gif, gifNote, frames: video.composition.durationInFrames };
+  });
+
+// Each diagram finished, as `<preset>-diagram-<n>.png`: for the visual check and check-in 3.
+export const renderDiagramStills: DiagramStillsFn = (input) =>
+  withSlides({ ...input, slides: [], resolveImage: noFigures }, async ({ serveUrl, browser, brand }) => {
+    const out: string[] = [];
+    for (const [i, d] of input.diagrams.entries()) {
+      const props = await videoProps(input, brand, { fps: MP4_FPS, outro: false, still: { index: 0 } }, [i]);
+      const inputProps = props as unknown as Record<string, unknown>;
+      const composition = await selectComposition({ serveUrl, id: "DiagramVideo", inputProps, puppeteerInstance: browser });
+      const output = join(input.outDir, `${input.preset}-diagram-${d.n}.png`);
+      await renderStill({ composition, serveUrl, inputProps, output, frame: 0, imageFormat: "png", puppeteerInstance: browser });
+      out.push(output);
+    }
+    return out;
   });
 
 // One page per PNG, each page the image's pixel size in points, so the PDF matches the PNGs exactly.
