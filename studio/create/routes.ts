@@ -12,7 +12,7 @@ import { addCheckin, checkFormats, createProject, getOutputFiles, getOutputs, ge
 import { getModel } from "../../server/providers/registry";
 import { getImages } from "../library/store";
 import { reviseDiagram } from "./diagrams";
-import { mainSequence } from "./decks";
+import { mainSequence, makeDecks } from "./decks";
 import { checkDiagrams, hasSpecs, makeDiagramVideo, makeInfographic } from "./formats";
 import { reviseInfographic } from "./infographic";
 import { BusyError, exclusive, isBusy, redoSlide, runStage, schedulePreviews, scriptCtx, trackedProvider, type Stage, type StageOpts } from "./runner";
@@ -363,12 +363,27 @@ export async function projectRoutes(app: FastifyInstance, deps: StudioDeps) {
     void exclusive(project.id, async () => {
       try {
         const fresh = getProject(db, project.id)!;
-        await makeDiagramVideo(deps, fresh, await checkDiagrams(deps, fresh, "fit"));
+        const stills = await checkDiagrams(deps, fresh, "fit");
+        // Its post (and, for the strongest diagram, the carousel's build-up and PDFs), then its videos.
+        if (fresh.formats.carousel) await makeDecks(deps, fresh, [n]);
+        await makeDiagramVideo(deps, fresh, stills, [n]);
       } catch (err) {
         setProgress(db, project.id, `Video failed: ${(err as Error).message || String(err)}`);
       }
     }).catch(() => {});
     return { diagrams: getDiagrams(db, project.id), savedRules, busy: true };
+  });
+
+  // Keep anyway, for a diagram's flagged answer.
+  app.post<{ Params: { id: string; n: string } }>("/api/studio/projects/:id/diagrams/:n/answer/keep", async (req, reply) => {
+    const project = idle(Number(req.params.id), reply, ["review"], "Claims can only be kept at check-in 3.");
+    if (!project) return;
+    const diagrams = getDiagrams(db, project.id);
+    const d = diagrams.find((x) => x.n === Number(req.params.n));
+    if (!d) return reply.code(404).send({ error: "Not found" });
+    d.answerClaim = { ...d.answerClaim, status: "kept", keptAt: now() };
+    saveDiagrams(db, project.id, diagrams);
+    return { diagrams };
   });
 
   // Keep anyway, for a flagged step caption.
@@ -438,7 +453,21 @@ export async function projectRoutes(app: FastifyInstance, deps: StudioDeps) {
     if (!outs.length) return reply.code(404).send({ error: "Nothing has been rendered yet." });
     // PNGs, MP4s and GIFs are already compressed; storing them keeps the zip fast.
     // Slides go in a folder per size; every other file keeps its name (carousel-4x5.pdf, carousel-4x5-infographic.png, …).
-    const files: Zippable = Object.fromEntries(outs.map((o) => [o.kind === "png" ? `${o.preset}/${o.slideN}.png` : basename(o.path), [new Uint8Array(readFileSync(o.path)), { level: 0 }]]));
+    const two = (i: number) => String(i).padStart(2, "0");
+    const entries: [string, string][] = [];
+    // The main carousel's slides numbered in posting order, with the build-up in its place.
+    for (const preset of new Set(outs.filter((o) => o.kind === "png" && o.format === "carousel").map((o) => o.preset))) {
+      mainSequence(db, project.id, preset).forEach((e, i) => entries.push([`${preset}/${two(i + 1)}.png`, e.output.path]));
+    }
+    for (const o of outs) {
+      if (o.kind === "png" || o.kind === "diagram-still") continue;
+      if (o.diagramN != null) {
+        // Each diagram's post in its own folder: slides, PDF, videos.
+        const name = o.kind === "diagram-slide" ? `${o.preset}/${two(o.slideN ?? 0)}.png` : `${o.preset}.${o.kind}`;
+        entries.push([`diagram-${o.diagramN}/${name}`, o.path]);
+      } else entries.push([basename(o.path), o.path]);
+    }
+    const files: Zippable = Object.fromEntries(entries.map(([name, path]) => [name, [new Uint8Array(readFileSync(path)), { level: 0 }]]));
     return reply
       .type("application/zip")
       .header("content-disposition", `attachment; filename="${slug(project.title)}.zip"`)

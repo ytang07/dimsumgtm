@@ -624,6 +624,36 @@ describe("diagram posts and a video per diagram", () => {
     expect(p.diagrams.map((d: any) => d.title)).toEqual(["D", "D2 simpler"]);
   });
 
+  it("redoing diagram 2 re-makes only its post and videos; redoing diagram 1 also rebuilds the carousel PDF", async () => {
+    const t = await made({ diagrams: 2, queues: { extract_rules: [[call("extract_rules", { pieceOnly: "Simpler.", always: [], settings: {} })]], write_diagram: [diagramCall("D"), diagramCall("D"), diagramCall("D2b"), diagramCall("D1b")] } });
+    await t.approve();
+    const decks = t.formats.decks.length;
+    const vids = t.videos.length;
+    const pdfAt = async () => (await t.get()).outputs.find((o: any) => o.kind === "pdf" && o.format === "carousel" && o.preset === "carousel-4x5").createdAt;
+    const pdf0 = await pdfAt();
+    expect((await t.post("/diagrams/2/redo", { comment: "Simpler." })).statusCode).toBe(200);
+    await whenIdle(t.id);
+    expect(t.formats.decks.slice(decks).map((d) => d.n)).toEqual([2, 2]);
+    expect(t.videos.slice(vids).every((v) => v.includes("-diagram-2:"))).toBe(true);
+    expect(await pdfAt()).toBe(pdf0);
+    await new Promise((r) => setTimeout(r, 5));
+    expect((await t.post("/diagrams/1/redo", { comment: "Simpler." })).statusCode).toBe(200);
+    await whenIdle(t.id);
+    expect(await pdfAt()).toBeGreaterThan(pdf0);
+    expect((await t.get()).outputs.filter((o: any) => o.kind === "mp4")).toHaveLength(6);
+  });
+
+  it("keeps a flagged answer, and downloads every post in its own folder", async () => {
+    const t = await made({ diagrams: 2 });
+    await t.approve();
+    expect((await t.post("/diagrams/2/answer/keep")).statusCode).toBe(200);
+    expect((await t.get()).diagrams[1].answerClaim.status).toBe("kept");
+    expect((await t.post("/diagrams/7/answer/keep")).statusCode).toBe(404);
+    const zip = Object.keys(unzipSync(new Uint8Array((await t.app.inject({ url: `/api/studio/projects/${t.id}/download` })).rawPayload))).sort();
+    expect(zip).toEqual(expect.arrayContaining(["carousel-4x5/01.png", "carousel-4x5/06.png", "carousel-4x5.pdf", "diagram-2/carousel-4x5/01.png", "diagram-2/carousel-4x5/04.png", "diagram-2/carousel-4x5.pdf", "diagram-2/shorts-9x16.mp4", "diagram-1/carousel-4x5.gif"]));
+    expect(zip).not.toContain("carousel-4x5/07.png");
+  });
+
   it("Continue with one diagram revises nothing but the infographic", async () => {
     const t = await made({ diagrams: 1, pause: true, queues: { extract_rules: [[call("extract_rules", { pieceOnly: "Simpler.", always: [], settings: {} })]] } });
     await t.approve();
