@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <title>arXiv Query: id_list=2611.01234</title>
+  <entry>
+    <id>http://arxiv.org/abs/2611.01234v1</id>
+    <published>2026-11-03T17:59:59Z</published>
+    <title>Agents That Check
+      Their Own Work</title>
+    <summary>Agents verify results before answering.</summary>
+    <author><name>Ada Lovelace</name></author>
+    <author><name>Alan Turing</name></author>
+  </entry>
+</feed>
