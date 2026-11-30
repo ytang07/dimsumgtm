@@ -245,3 +245,36 @@ export interface StyleSnapshot {
   rules: Rule[];
   assets: { logo?: AssetMeta; headshot?: AssetMeta; fonts: AssetMeta[] };
 }
+
+// Studio projects: mirrors studio/types.ts and studio/create/projects.ts.
+export const PRESET_LABELS: Record<PresetId, string> = { "carousel-4x5": "Carousel 4:5", square: "Square", landscape: "Landscape" };
+export const PRESET_IDS = Object.keys(PRESET_LABELS) as PresetId[];
+export type LayoutId = "cover" | "point" | "list" | "stat" | "quote" | "figure" | "comparison" | "closing";
+export type ClaimStatus = "traced" | "flagged" | "kept";
+export interface Claim { text: string; kind: "fact" | "comparison" | "quote"; passageIds: number[]; status: ClaimStatus; reason: string | null; keptAt: number | null }
+export interface Slide { n: number; layout: LayoutId; slots: Record<string, unknown>; figureImageId: number | null; take: string | null; claims: Claim[]; issues: string[]; changedInReview: boolean }
+export type ProjectState = "reading" | "angles" | "scripting" | "script" | "rendering" | "review" | "done" | "failed";
+export interface Angle { hook: string; audience: string; argument: string; slideCount: number }
+export interface Project {
+  id: number;
+  title: string;
+  modelId: number;
+  presets: PresetId[];
+  sourceIds: number[];
+  state: ProjectState;
+  failedFrom: ProjectState | null;
+  error: string | null;
+  progress: string | null;
+  angles: Angle[];
+  contextNote: string | null;
+  chosenAngle: Angle | null;
+  usage: { inputTokens: number; outputTokens: number };
+  createdAt: number;
+  updatedAt: number;
+}
+export interface Output { id: number; preset: PresetId; kind: "png" | "pdf" | "preview"; slideN: number | null; createdAt: number }
+export interface ProjectDetail extends Project { slides: Slide[]; outputs: Output[] }
+export interface GlossedPassage extends Passage { gloss: string | null }
+// What the editor sends back: `n` is the slide's number before the edit, null for a new slide.
+export interface SlideEdit { n: number | null; layout: LayoutId; slots: Record<string, unknown>; figureImageId: number | null; take: string | null; claims: Pick<Claim, "text" | "kind" | "passageIds">[] }
+export const WORKING_STATES: ProjectState[] = ["reading", "scripting", "rendering"];

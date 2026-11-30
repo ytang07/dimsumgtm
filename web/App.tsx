@@ -11,6 +11,7 @@ import { Runs } from "./pages/Runs";
 import { RunView } from "./pages/RunView";
 import { Settings } from "./pages/Settings";
 import { Studio } from "./pages/Studio";
+import { StudioProject } from "./pages/StudioProject";
 import { StyleGuide } from "./pages/StyleGuide";
 import { Topics } from "./pages/Topics";
 
@@ -39,6 +40,7 @@ export function App() {
   else if (page === "publish" && id) body = <DraftEditor key={id} id={Number(id)} />;
   else if (page === "publish") body = <Publish />;
   else if (page === "library") body = <Library />;
+  else if (page === "studio" && id) body = <StudioProject key={id} id={Number(id)} />;
   else if (page === "studio") body = <Studio />;
   else if (page === "style") body = <StyleGuide />;
   else if (page === "topics") body = <Topics />;
