@@ -45,7 +45,8 @@ export function Slide({ slide, figureUrl, brand, preset, isFirst, isLast }: Slid
   const fit = useFit({ scale: s, slideHeight: preset.height, ready: fonts.ready, figure });
   const ends = isFirst || isLast;
   const showLogo = !!brand.logoUrl && (kit.placement.logo === "all" || (kit.placement.logo === "cover-closing" && ends));
-  const showHeadshot = !!brand.headshotUrl && kit.placement.headshot === "cover-closing" && ends;
+  // The cover carries the face itself; the footer headshot is for the closing slide, as the kit says.
+  const showHeadshot = !!brand.headshotUrl && kit.placement.headshot === "cover-closing" && isLast && slide.layout !== "cover";
   const handle = kit.handles.join("  ·  ");
   const showHandle = !!handle && (kit.placement.handle === "all" || ends);
   const inverted = slide.layout === "cover" || slide.layout === "closing";
@@ -66,7 +67,7 @@ export function Slide({ slide, figureUrl, brand, preset, isFirst, isLast }: Slid
           {!inverted ? <span style={{ ...label(s), color: "var(--fg-muted)" }}>{String(slide.n).padStart(2, "0")}</span> : null}
         </div>
         <div style={{ flex: "1 1 0", minHeight: 0, display: "flex", flexDirection: "column" }}>
-          <View slots={slide.slots as Record<string, any>} s={s} figureUrl={figureUrl} />
+          <View slots={slide.slots as Record<string, any>} s={s} figureUrl={figureUrl} headshotUrl={slide.layout === "cover" ? brand.headshotUrl : null} landscape={preset.width > preset.height} />
         </div>
         {slide.take ? (
           <Reveal i={5} style={{ flex: "0 1 auto", maxHeight: "34%", gap: 12 * s, background: "var(--take-bg)", borderLeft: `${10 * s}px solid var(--accent)`, padding: `${28 * s}px ${36 * s}px` }}>

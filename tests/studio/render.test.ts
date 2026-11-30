@@ -89,6 +89,25 @@ describe("renderSlides", () => {
     }
   }, 180_000);
 
+  it("puts Yujian's face on the cover, large, when a headshot is uploaded", async () => {
+    const face = join(outDir, "face.png");
+    await sharp({ create: { width: 400, height: 400, channels: 3, background: { r: 230, g: 20, b: 120 } } }).png().toFile(face);
+    const red = async (path: string) => {
+      const { data, info } = await sharp(path).raw().toBuffer({ resolveWithObject: true });
+      let k = 0;
+      for (let i = 0; i < data.length; i += info.channels) if (Math.abs(data[i] - 230) < 12 && data[i + 1] < 40 && Math.abs(data[i + 2] - 120) < 12) k++;
+      return k / (info.width * info.height);
+    };
+    for (const preset of ["carousel-4x5", "carousel-3x4"] as const) {
+      const [withFace] = await renderSlides({ ...base, kit: { ...base.kit, headshotAssetId: 9 }, resolveAsset: (id) => (id === 9 ? face : noFiles(id)), slides: [cover], preset, scale: 0.4, outDir: join(outDir, "face") });
+      // A circle 38% of the width across: about 11% of a 4:5 slide's area.
+      expect(await red(withFace.path)).toBeGreaterThan(0.07);
+      expect(withFace.fit.overflow).toEqual([]);
+    }
+    const [noFace] = await renderSlides({ ...base, slides: [cover], preset: "carousel-4x5", scale: 0.4, outDir: join(outDir, "noface") });
+    expect(await red(noFace.path)).toBe(0);
+  }, 180_000);
+
   it("renders previews at 0.4 scale", async () => {
     const [r] = await renderSlides({ ...base, slides: [cover], preset: "square", scale: 0.4 });
     expect(await sharp(r.path).metadata()).toMatchObject({ width: 432, height: 432 });

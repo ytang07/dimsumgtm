@@ -11,6 +11,7 @@ export type Problem = { n: number; issue: string };
 
 // Only reported: no revision can upload a logo.
 export const NO_LOGO = "No logo uploaded";
+export const NO_HEADSHOT = "No headshot uploaded";
 export const CHECK_SOURCE = "Changed in review; check the source";
 // Yujian's rule: a comparison that fills less than 60% of the card gets a "My take" underneath.
 export const TAKE_NEEDED = "Comparison leaves room: add My take";
@@ -18,7 +19,7 @@ export const TAKE_SHARE = 0.6;
 // Only reported too: the slides still go to check-in 3 with their text-fit checks.
 const SKIPPED = "Visual check skipped: ";
 export const NO_VISION = `${SKIPPED}this model can't see images`;
-export const reportOnly = (issue: string) => issue === NO_LOGO || issue.startsWith(SKIPPED);
+export const reportOnly = (issue: string) => issue === NO_LOGO || issue === NO_HEADSHOT || issue.startsWith(SKIPPED);
 const skipped = (err: unknown): string => {
   const why = ((err as Error)?.message || String(err)).split("\n")[0].trim();
   return SKIPPED + (why.length > 120 ? `${why.slice(0, 117)}…` : why || "the model gave no answer");
@@ -34,6 +35,7 @@ const fitIssues = (fit: FitReport): string[] => [
 export function deterministicIssues(slides: Slide[], pngs: { n: number; fit: FitReport }[], kit: BrandKit): Problem[] {
   const out: Problem[] = [];
   if (kit.placement.logo !== "none" && kit.logoAssetId == null && pngs.some((p) => p.n === 1) && slides.some((s) => s.n === 1)) out.push({ n: 1, issue: NO_LOGO });
+  if (kit.headshotAssetId == null && pngs.some((p) => p.n === 1) && slides.some((s) => s.n === 1 && s.layout === "cover")) out.push({ n: 1, issue: NO_HEADSHOT });
   for (const p of pngs) out.push(...fitIssues(p.fit).map((issue) => ({ n: p.n, issue })));
   for (const p of pngs) {
     const slide = slides.find((s) => s.n === p.n);

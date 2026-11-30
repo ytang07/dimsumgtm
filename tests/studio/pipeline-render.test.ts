@@ -149,7 +149,9 @@ describe("render, self-review and check-in 3", () => {
     expect(textOf(revisions[0])).toContain("Slide 2: Text doesn't fit: body");
     expect(p.slides.map((s: Slide) => s.changedInReview)).toEqual([false, true, false, false]);
     expect(p.slides[1].slots.body).toBe("Errors fell 31%.");
-    expect(p.slides.flatMap((s: Slide) => s.issues)).toEqual(["No logo uploaded"]);
+    expect(p.slides.flatMap((s: Slide) => s.issues)).toEqual(["No logo uploaded", "No headshot uploaded"]);
+    // Only reported: nothing a revision could fix.
+    expect(textOf(revisions[0])).not.toContain("No headshot uploaded");
     // A review after the fix checks the new render: one before, one after.
     expect(reqsFor(t.provider, "review_slides")).toHaveLength(2);
   });
@@ -228,7 +230,7 @@ describe("render, self-review and check-in 3", () => {
     const p = await t.get();
     expect(p.state).toBe("review");
     expect(reqsFor(t.provider, "review_slides")).toHaveLength(0);
-    expect(p.slides[0].issues).toEqual(["No logo uploaded", "Visual check skipped: this model can't see images"]);
+    expect(p.slides[0].issues).toEqual(["No logo uploaded", "No headshot uploaded", "Visual check skipped: this model can't see images"]);
     expect(p.slides[2].issues).toEqual(["Text doesn't fit: body"]);
   });
 
@@ -237,7 +239,7 @@ describe("render, self-review and check-in 3", () => {
     await t.approve();
     const p = await t.get();
     expect(p.state).toBe("review");
-    expect(p.slides[0].issues).toEqual(["No logo uploaded", "Visual check skipped: Provider overloaded"]);
+    expect(p.slides[0].issues).toEqual(["No logo uploaded", "No headshot uploaded", "Visual check skipped: Provider overloaded"]);
     expect(reqsFor(t.provider, "revise_slides")).toHaveLength(0);
   });
 
@@ -515,6 +517,7 @@ describe("reviewSlides", () => {
     const problems = await reviewSlides(provider, slides, pngs, [{ id: 1, text: "No emoji.", status: "active", replacedBy: null, projectId: null, checkin: null, createdAt: 0 }], DEFAULT_KIT);
     expect(problems).toEqual([
       { n: 1, issue: "No logo uploaded" },
+      { n: 1, issue: "No headshot uploaded" },
       { n: 3, issue: "Text doesn't fit: heading, body" },
       { n: 3, issue: "Figure too small to read" },
       { n: 2, issue: "Heading is grey on grey" },
