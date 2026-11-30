@@ -43,6 +43,14 @@ describe("checkSlides", () => {
     expect(out.claims[0]).toMatchObject({ status: "flagged", reason: "Comparison needs a source for each side" });
   });
 
+  it("traces a one-passage comparison when two or more numbers all trace to it", () => {
+    const sl = (text: string) => slide("comparison", { heading: "H", left: { label: "A", text: "x" }, right: { label: "B", text: "y" } }, [claim({ text, kind: "comparison", passageIds: [1] })]);
+    const ps = [passage(1, "ReAct 60.9 on the task, CoT 56.3 on the task")];
+    expect(check(sl("ReAct 60.9 vs CoT 56.3"), ps).claims[0]).toMatchObject({ status: "traced", reason: null });
+    expect(check(sl("ReAct beats CoT"), ps).claims[0]).toMatchObject({ status: "flagged", reason: "Comparison needs a source for each side" });
+    expect(check(sl("ReAct 60.9 beats CoT"), ps).claims[0]).toMatchObject({ status: "flagged", reason: "Comparison needs a source for each side" });
+  });
+
   it("flags a misquoted quote and accepts curly quotes", () => {
     const ps = [passage(1, 'She said "Ship  it today, not   tomorrow."')];
     const good = check(slide("quote", { quote: "“ship it today”", attribution: "She" }, [claim({ text: "“Ship it today, not tomorrow.”", kind: "quote" })]), ps);

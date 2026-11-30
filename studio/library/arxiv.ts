@@ -76,8 +76,8 @@ export async function readArxiv(id: string, opts: { base?: string; apiBase?: str
   const images: ReadResult["images"] = [];
   const seen = new Set<string>();
   for (const fig of Array.from(doc.querySelectorAll("figure.ltx_figure"))) {
-    const img = fig.querySelector("img");
-    const src = img?.getAttribute("src");
+    // Figures are an <img>, or an <object data="x.svg"> when arXiv embeds them as SVG.
+    const src = fig.querySelector("img[src]")?.getAttribute("src") ?? fig.querySelector("object[data]")?.getAttribute("data");
     if (!src || src.startsWith("data:")) continue;
     if (images.length >= MAX_IMAGES) break;
     let abs: string;

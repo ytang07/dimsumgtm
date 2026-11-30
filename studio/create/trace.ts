@@ -29,12 +29,17 @@ function quotedPart(text: string): string {
   return inner.replace(/^['"\s]+|['"\s]+$/g, "").trim();
 }
 
-function reasonFor(claim: Claim, linked: Passage[]): string | null {
+function reasonFor(claim: Claim, linked: Passage[], slideText: string): string | null {
   if (!claim.passageIds.length || !linked.length) return "No source passage";
   const known = numbersIn(linked.map((p) => p.text).join("\n"));
   const untraced = findUntracedNumbers(claim.text, [known]);
   if (untraced.length) return `Number not in source: ${untraced[0]}`;
-  if (claim.kind === "comparison" && claim.passageIds.length < 2) return "Comparison needs a source for each side";
+  if (claim.kind === "comparison" && claim.passageIds.length < 2) {
+    // One passage can carry both sides: fine when the claim states at least two figures and all of them are in it.
+    const text = `${claim.text}\n${slideText}`;
+    const both = numbersIn(text).length >= 2 && !findUntracedNumbers(text, [known]).length;
+    if (!both) return "Comparison needs a source for each side";
+  }
   if (claim.kind === "quote") {
     const q = quotedPart(claim.text);
     if (!q || !linked.some((p) => normQuote(p.text).includes(q))) return "Quote not found in source";
@@ -49,7 +54,7 @@ export function checkSlides(slides: Slide[], passages: Map<number, Passage>): Sl
     const linkedOf = (c: Claim) => c.passageIds.map((id) => passages.get(id)).filter((p): p is Passage => !!p);
     let claims = slide.claims.map((c): Claim => {
       if (c.status === "kept") return c;
-      const reason = reasonFor(c, linkedOf(c));
+      const reason = reasonFor(c, linkedOf(c), slotText(slide.slots));
       return { ...c, status: reason ? "flagged" : "traced", reason };
     });
     if (!claims.length && LAYOUTS[slide.layout]?.factual) claims = [flagged(headingOf(slide), "No source passage")];
