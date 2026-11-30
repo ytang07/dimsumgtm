@@ -33,6 +33,8 @@ describe("serveFiles", () => {
       expect(r.headers.get("access-control-allow-origin")).toBe("*");
       expect(Buffer.from(await r.arrayBuffer())).toEqual(readFileSync(p));
       expect((await fetch(`${srv.base}/nope.png`)).status).toBe(404);
+      expect((await fetch(`${srv.base}/%E0%A4%A`)).status).toBe(400);
+      expect((await fetch(`${srv.base}/a.png`)).status).toBe(200);
     } finally {
       await srv.close();
     }
@@ -76,6 +78,11 @@ describe("renderSlides", () => {
     const [r] = await renderSlides({ ...base, slides: [s], preset: "landscape", resolveImage: (id) => (id === 7 ? img : noFiles(id)) });
     expect(await sharp(r.path).metadata()).toMatchObject({ width: 1600, height: 900 });
     expect(r.fit.figureTooSmall).toBe(true);
+  }, 180_000);
+
+  it("fails a slide whose figure can't load", async () => {
+    const s = slide(5, "figure", { caption: "Missing." }, { figureImageId: 8 });
+    await expect(renderSlides({ ...base, slides: [s], preset: "square", scale: 0.4, resolveImage: () => join(outDir, "gone.png") })).rejects.toThrow(/Figure image failed to load/);
   }, 180_000);
 
   it("assembles a PDF with one page per slide", async () => {
