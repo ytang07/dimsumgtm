@@ -32,6 +32,7 @@ export interface Model {
   endpoint: string | null;
   apiVersion: string | null;
   hasKey: boolean;
+  caps: { tools: boolean; vision: boolean; computerUse: boolean };
   inputPricePerMTok: number | null;
   outputPricePerMTok: number | null;
 }

@@ -12,6 +12,14 @@ export type Problem = { n: number; issue: string };
 // Only reported: no revision can upload a logo.
 export const NO_LOGO = "No logo uploaded";
 export const CHECK_SOURCE = "Changed in review; check the source";
+// Only reported too: the slides still go to check-in 3 with their text-fit checks.
+const SKIPPED = "Visual check skipped: ";
+export const NO_VISION = `${SKIPPED}this model can't see images`;
+export const reportOnly = (issue: string) => issue === NO_LOGO || issue.startsWith(SKIPPED);
+const skipped = (err: unknown): string => {
+  const why = ((err as Error)?.message || String(err)).split("\n")[0].trim();
+  return SKIPPED + (why.length > 120 ? `${why.slice(0, 117)}…` : why || "the model gave no answer");
+};
 const REVIEW_WIDTH = 540;
 
 const fitIssues = (fit: FitReport): string[] => [
@@ -56,9 +64,10 @@ const downscaled = async (path: string): Promise<Part> => ({
   base64: (await sharp(readFileSync(path)).resize({ width: REVIEW_WIDTH, withoutEnlargement: true }).png().toBuffer()).toString("base64"),
 });
 
-// Deterministic problems first (they always count), then what a vision model sees.
-export async function reviewSlides(provider: ModelProvider, slides: Slide[], pngs: { n: number; path: string; fit: FitReport }[], rules: Rule[], kit: BrandKit): Promise<Problem[]> {
+// Deterministic problems first (they always count), then what a vision model sees. Without vision, or when the model fails, the visual check is skipped and noted on slide 1.
+export async function reviewSlides(provider: ModelProvider, slides: Slide[], pngs: { n: number; path: string; fit: FitReport }[], rules: Rule[], kit: BrandKit, vision = true): Promise<Problem[]> {
   const fixed = deterministicIssues(slides, pngs, kit);
+  if (!vision) return [...fixed, { n: 1, issue: NO_VISION }];
 
   const known = new Set(pngs.map((p) => p.n));
   const script = slides.filter((s) => known.has(s.n)).map((s) => ({ n: s.n, layout: s.layout, slots: s.slots, take: s.take }));
@@ -74,17 +83,22 @@ export async function reviewSlides(provider: ModelProvider, slides: Slide[], png
   ].join("\n");
   const parts: Part[] = [];
   for (const p of [...pngs].sort((a, b) => a.n - b.n)) parts.push({ type: "text", text: `Slide ${p.n}:` }, await downscaled(p.path));
-  const seen = await callTool(provider, {
-    system: SYSTEM,
-    user,
-    parts,
-    tool: TOOL,
-    maxTokens: 2000,
-    failure: "Couldn't get a usable slide review from the model",
-    parse: (args) => {
-      const r = Args.safeParse(args);
-      return r.success ? { ok: true, value: r.data.problems.filter((p) => known.has(p.n)) } : { ok: false, error: zodProblem(r.error) };
-    },
-  });
+  let seen: Problem[];
+  try {
+    seen = await callTool(provider, {
+      system: SYSTEM,
+      user,
+      parts,
+      tool: TOOL,
+      maxTokens: 2000,
+      failure: "Couldn't get a usable slide review from the model",
+      parse: (args) => {
+        const r = Args.safeParse(args);
+        return r.success ? { ok: true, value: r.data.problems.filter((p) => known.has(p.n)) } : { ok: false, error: zodProblem(r.error) };
+      },
+    });
+  } catch (err) {
+    return [...fixed, { n: 1, issue: skipped(err) }];
+  }
   return [...fixed, ...seen];
 }

@@ -98,6 +98,7 @@ export function NewProject({ onCancel }: { onCancel: () => void }) {
           models.data && <p className="muted">Add a model in <a href="#/models">Models</a> first.</p>
         )}
       </div>
+      {models.data?.find((m) => m.id === modelId)?.caps.vision === false && <p className="faint">This model can't check slides visually; only text fit is checked.</p>}
       <PresetPicks value={presets ?? []} onChange={setPresets} />
       <div className="row">
         <button type="button" className="primary" disabled={busy || !picked.length || modelId == null || !presets?.length} onClick={() => void create()}>

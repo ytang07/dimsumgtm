@@ -9,7 +9,7 @@ import type { GenerateRequest, ModelProvider } from "../../server/providers/type
 import { createSource, getPassages, storeRead } from "../../studio/library/store";
 import { getProject } from "../../studio/create/projects";
 import type { RenderFn, RenderInput } from "../../studio/create/render";
-import { whenIdle, whenPreviewsIdle } from "../../studio/create/runner";
+import { renderPreviews, whenIdle, whenPreviewsIdle } from "../../studio/create/runner";
 import { reviseSlides, RevisionRefusedError, type ScriptCtx } from "../../studio/create/script";
 import { studioRoutes } from "../../studio/routes";
 import { DEFAULT_SETTINGS, listRules } from "../../studio/style/store";
@@ -98,6 +98,15 @@ describe("check-in 2: script", () => {
   it("keeps the project at check-in 2 when previews fail, noting it in progress", async () => {
     const { get } = await atScript([], { fail: "no browser" });
     expect(await get()).toMatchObject({ state: "script", progress: "Previews failed: no browser", outputs: [] });
+  });
+
+  it("clears the previews-failed note once previews render", async () => {
+    const { deps, id, get } = await atScript([], { fail: "no browser" });
+    deps.render = stubRender().render;
+    await renderPreviews(deps, id);
+    const p = await get();
+    expect(p).toMatchObject({ state: "script", progress: null });
+    expect(p.outputs).toHaveLength(4);
   });
 
   it("refuses approval while a claim is flagged, then approves once it's kept", async () => {

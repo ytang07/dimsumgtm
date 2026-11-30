@@ -1,6 +1,7 @@
-import { mkdirSync, readdirSync, rmSync } from "node:fs";
-import { join } from "node:path";
+import { mkdirSync, readdirSync, renameSync, rmSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
 import { now, type Db } from "../../server/db/client";
+import { getModel } from "../../server/providers/registry";
 import type { ModelProvider } from "../../server/providers/types";
 import type { StudioDeps } from "../library/add";
 import { getAsset } from "../assets";
@@ -13,7 +14,7 @@ import { buildSourceContext } from "./context";
 import { PRESETS } from "./presets";
 import { addUsage, getOutputFiles, getProject, getSlides, saveSlides, setProgress, setState } from "./projects";
 import type { FitReport, RenderedSlide, RenderInput } from "./render";
-import { CHECK_SOURCE, deterministicIssues, NO_LOGO, reviewSlides, type Problem } from "./review";
+import { CHECK_SOURCE, deterministicIssues, reportOnly, reviewSlides, type Problem } from "./review";
 import { reviseSlides, RevisionRefusedError, writeScript, type ScriptCtx } from "./script";
 
 export type Stage = "angles" | "script" | "render";
@@ -120,6 +121,7 @@ export async function renderPreviews(deps: StudioDeps, projectId: number): Promi
     })();
     const keep = new Set(done.map((r) => r.path));
     for (const f of readdirSync(outDir)) if (!keep.has(join(outDir, f))) rmSync(join(outDir, f), { force: true });
+    db.prepare("update studio_projects set progress = null where id = ? and state = 'script' and progress like 'Previews failed%' and user_id = 'local'").run(projectId);
   } catch (err) {
     db.prepare("update studio_projects set progress = ? where id = ? and state = 'script' and user_id = 'local'").run(`Previews failed: ${(err as Error).message || String(err)}`, projectId);
   }
@@ -136,7 +138,8 @@ export function schedulePreviews(deps: StudioDeps, projectId: number): void {
 
 const MAX_FIX_ROUNDS = 2;
 const NO_FIT: FitReport = { overflow: [], shrunk: [], figureTooSmall: false };
-const outDir = (deps: StudioDeps, projectId: number) => join(studioPaths(deps.config.studioDir).projects, String(projectId), "out");
+const projectDir = (deps: StudioDeps, projectId: number) => join(studioPaths(deps.config.studioDir).projects, String(projectId));
+const outDir = (deps: StudioDeps, projectId: number) => join(projectDir(deps, projectId), "out");
 const renderer = async (deps: StudioDeps) => deps.render ?? (await import("./render")).renderSlides;
 
 // Each preset's latest render, by slide number.
@@ -146,8 +149,20 @@ const contentKey = (s: Slide) => JSON.stringify([s.layout, s.slots, s.figureImag
 // Slides that differ from the slide that was at their position. A split shifts the slides after it, and files are named by position.
 const changedAt = (old: Slide[], next: Slide[]) => new Set(next.filter((s, i) => !old[i] || contentKey(old[i]) !== contentKey(s)).map((s) => s.n));
 
-// Renders `only` (or every slide, for a preset with nothing rendered yet) for each preset; returns the fresh renders.
-async function renderInto(deps: StudioDeps, projectId: number, slides: Slide[], rendered: Rendered, only: Set<number> | null): Promise<RenderedSlide[]> {
+// Fresh renders go to a staging folder and reach out/ only in writeOutputs, so a render that fails partway leaves the last good files alone.
+async function withStaging<T>(deps: StudioDeps, projectId: number, fn: (staging: string) => Promise<T>): Promise<T> {
+  const staging = join(projectDir(deps, projectId), "staging");
+  rmSync(staging, { recursive: true, force: true }); // left over from a run Agent Hub didn't finish
+  mkdirSync(staging, { recursive: true });
+  try {
+    return await fn(staging);
+  } finally {
+    rmSync(staging, { recursive: true, force: true });
+  }
+}
+
+// Renders `only` (or every slide, for a preset with nothing rendered yet) for each preset into `staging`; returns the fresh renders.
+async function renderInto(deps: StudioDeps, staging: string, slides: Slide[], rendered: Rendered, only: Set<number> | null): Promise<RenderedSlide[]> {
   const { db } = deps;
   const render = await renderer(deps);
   const kit = getBrand(db).kit;
@@ -156,7 +171,7 @@ async function renderInto(deps: StudioDeps, projectId: number, slides: Slide[], 
     for (const n of [...done.keys()]) if (n > slides.length) done.delete(n);
     const some = only && done.size ? slides.filter((s) => only.has(s.n)) : slides;
     if (!some.length) continue;
-    for (const r of await render({ slides: some, kit, preset, outDir: outDir(deps, projectId), ...resolvers(db) })) {
+    for (const r of await render({ slides: some, kit, preset, outDir: staging, ...resolvers(db) })) {
       done.set(r.n, r);
       fresh.push(r);
     }
@@ -170,12 +185,20 @@ function renderedFromOutputs(db: Db, project: Project): Rendered {
   return rendered;
 }
 
-// Replaces the project's PNG and PDF outputs with `rendered`, builds each PDF from its PNGs, and removes files nothing points at.
-async function writeOutputs(deps: StudioDeps, projectId: number, slideCount: number, rendered: Rendered): Promise<void> {
+// Moves the staged renders into out/, replaces the project's PNG and PDF outputs with `rendered`, builds each PDF from its PNGs, and removes files nothing points at.
+async function writeOutputs(deps: StudioDeps, projectId: number, slideCount: number, rendered: Rendered, staging: string): Promise<void> {
   const { db } = deps;
   const { assemblePdf } = await import("./render");
   const dir = outDir(deps, projectId);
   mkdirSync(dir, { recursive: true });
+  for (const done of rendered.values()) {
+    for (const r of done.values()) {
+      if (dirname(r.path) !== staging) continue;
+      const to = join(dir, basename(r.path));
+      renameSync(r.path, to);
+      done.set(r.n, { ...r, path: to });
+    }
+  }
   const rows: { preset: PresetId; kind: "png" | "pdf"; n: number | null; path: string }[] = [];
   for (const [preset, done] of rendered) {
     const pngs = [...done.values()].filter((r) => r.n <= slideCount).sort((a, b) => a.n - b.n);
@@ -201,14 +224,14 @@ const withSourceNote = (s: Slide, issues: string[], changed = s.changedInReview)
 const fixInstruction = (problems: Problem[]) =>
   ["Fix these problems found in the rendered slides. Shorten or re-flow the text, change the layout, or split a crowded slide in two.", ...problems.map((p) => `- Slide ${p.n}: ${p.issue}`)].join("\n");
 
-async function reviewAll(deps: StudioDeps, provider: ModelProvider, slides: Slide[], rendered: Rendered): Promise<Problem[]> {
+async function reviewAll(deps: StudioDeps, provider: ModelProvider, vision: boolean, slides: Slide[], rendered: Rendered): Promise<Problem[]> {
   const { db } = deps;
   const kit = getBrand(db).kit;
   const rules = listRules(db);
   const all: Problem[] = [];
   for (const [preset, done] of rendered) {
-    for (const p of await reviewSlides(provider, slides, [...done.values()], rules, kit)) {
-      const issue = rendered.size > 1 && p.issue !== NO_LOGO ? `${p.issue} (${PRESETS[preset].label})` : p.issue;
+    for (const p of await reviewSlides(provider, slides, [...done.values()], rules, kit, vision)) {
+      const issue = rendered.size > 1 && !reportOnly(p.issue) ? `${p.issue} (${PRESETS[preset].label})` : p.issue;
       if (!all.some((a) => a.n === p.n && a.issue === issue)) all.push({ n: p.n, issue });
     }
   }
@@ -221,35 +244,38 @@ async function render(deps: StudioDeps, project: Project, _opts: StageOpts) {
   // Previews and the final render never run at once.
   await whenPreviewsIdle(id);
   const provider = trackedProvider(deps, id);
+  const vision = getModel(db, project.modelId)?.caps.vision !== false;
   const ctx = scriptCtx(db, project);
-  let slides = saveSlides(db, id, getSlides(db, id).map((s) => ({ ...s, issues: [], changedInReview: false })));
-  const rendered: Rendered = new Map(project.presets.map((p) => [p, new Map()]));
-  await renderInto(deps, id, slides, rendered, null);
-  setProgress(db, id, "Checking the slides");
-  let problems = await reviewAll(deps, provider, slides, rendered);
-
-  for (let round = 0; round < MAX_FIX_ROUNDS; round++) {
-    const fix = problems.filter((p) => p.issue !== NO_LOGO);
-    if (!fix.length) break;
-    const target = [...new Set(fix.map((p) => p.n))].sort((a, b) => a - b);
-    setProgress(db, id, `Fixing slide${target.length === 1 ? "" : "s"} ${target.join(", ")}`);
-    let next: Slide[];
-    try {
-      next = await reviseSlides(provider, ctx, slides, fixInstruction(fix), target);
-    } catch (err) {
-      if (err instanceof RevisionRefusedError) break; // the problems stay on the slides for check-in 3
-      throw err;
-    }
-    const changed = changedAt(slides, next);
-    const before = new Set(slides.map(contentKey));
-    slides = saveSlides(db, id, next.map((s) => (changed.has(s.n) && !before.has(contentKey(s)) ? { ...s, changedInReview: true } : s)));
-    await renderInto(deps, id, slides, rendered, changed);
+  await withStaging(deps, id, async (staging) => {
+    let slides = saveSlides(db, id, getSlides(db, id).map((s) => ({ ...s, issues: [], changedInReview: false })));
+    const rendered: Rendered = new Map(project.presets.map((p) => [p, new Map()]));
+    await renderInto(deps, staging, slides, rendered, null);
     setProgress(db, id, "Checking the slides");
-    problems = await reviewAll(deps, provider, slides, rendered);
-  }
+    let problems = await reviewAll(deps, provider, vision, slides, rendered);
 
-  slides = saveSlides(db, id, slides.map((s) => withSourceNote(s, problems.filter((p) => p.n === s.n).map((p) => p.issue))));
-  await writeOutputs(deps, id, slides.length, rendered);
+    for (let round = 0; round < MAX_FIX_ROUNDS; round++) {
+      const fix = problems.filter((p) => !reportOnly(p.issue));
+      if (!fix.length) break;
+      const target = [...new Set(fix.map((p) => p.n))].sort((a, b) => a - b);
+      setProgress(db, id, `Fixing slide${target.length === 1 ? "" : "s"} ${target.join(", ")}`);
+      let next: Slide[];
+      try {
+        next = await reviseSlides(provider, ctx, slides, fixInstruction(fix), target);
+      } catch (err) {
+        if (err instanceof RevisionRefusedError) break; // the problems stay on the slides for check-in 3
+        throw err;
+      }
+      const changed = changedAt(slides, next);
+      const before = new Set(slides.map(contentKey));
+      slides = saveSlides(db, id, next.map((s) => (changed.has(s.n) && !before.has(contentKey(s)) ? { ...s, changedInReview: true } : s)));
+      await renderInto(deps, staging, slides, rendered, changed);
+      setProgress(db, id, "Checking the slides");
+      problems = await reviewAll(deps, provider, vision, slides, rendered);
+    }
+
+    slides = saveSlides(db, id, slides.map((s) => withSourceNote(s, problems.filter((p) => p.n === s.n).map((p) => p.issue))));
+    await writeOutputs(deps, id, slides.length, rendered, staging);
+  });
   setState(db, id, "review");
 }
 
@@ -260,11 +286,13 @@ export async function redoSlide(deps: StudioDeps, project: Project, n: number, i
   const next = await reviseSlides(trackedProvider(deps, project.id), scriptCtx(db, project), slides, instruction, [n]);
   const changed = changedAt(slides, next);
   const rendered = renderedFromOutputs(db, project);
-  const fresh = await renderInto(deps, project.id, next, rendered, changed);
-  const found = deterministicIssues(next, fresh, getBrand(db).kit);
-  const saved = saveSlides(db, project.id, next.map((s) => (changed.has(s.n) ? withSourceNote(s, [...new Set(found.filter((p) => p.n === s.n).map((p) => p.issue))], true) : s)));
-  await writeOutputs(deps, project.id, saved.length, rendered);
-  return saved;
+  return withStaging(deps, project.id, async (staging) => {
+    const fresh = await renderInto(deps, staging, next, rendered, changed);
+    const found = deterministicIssues(next, fresh, getBrand(db).kit);
+    const saved = saveSlides(db, project.id, next.map((s) => (changed.has(s.n) ? withSourceNote(s, [...new Set(found.filter((p) => p.n === s.n).map((p) => p.issue))], true) : s)));
+    await writeOutputs(deps, project.id, saved.length, rendered, staging);
+    return saved;
+  });
 }
 
 const STAGES: Record<Stage, (deps: StudioDeps, project: Project, opts: StageOpts) => Promise<void>> = { angles, script, render };

@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import Fastify from "fastify";
@@ -81,10 +81,10 @@ function stubRender(fit: FitFn = () => NO_FIT) {
   return { render, calls, fail };
 }
 
-async function setup(queues: Record<string, Reply[]>, opts: { fit?: FitFn; presets?: PresetId[] } = {}) {
+async function setup(queues: Record<string, Reply[]>, opts: { fit?: FitFn; presets?: PresetId[]; vision?: boolean } = {}) {
   const db = tempDb();
   const config = loadConfig({ AGENT_HUB_HOME: mkdtempSync(join(tmpdir(), "ah-")) });
-  const model = createModel(db, { name: "M", provider: "anthropic", model: "m" });
+  const model = createModel(db, { name: "M", provider: "anthropic", model: "m", ...(opts.vision === false && { caps: { tools: true, vision: false, computerUse: false } }) });
   const provider = router({ propose_angles: [[call("propose_angles", { angles: ANGLES })]], write_script: [(req) => [call("write_script", { slides: raw(passageIdsIn(req)) })]], ...queues });
   const stub = stubRender(opts.fit);
   const deps = { db, config, providerFor: (): ModelProvider => provider, render: stub.render };
@@ -200,6 +200,47 @@ describe("render, self-review and check-in 3", () => {
     await whenIdle(t.id);
     expect((await t.get()).state).toBe("review");
     expect((await t.post("/retry")).statusCode).toBe(409);
+  });
+
+  it("skips the visual check for a model without vision, keeping the text-fit check", async () => {
+    const t = await setup({}, { vision: false, fit: (_i, n) => (n === 3 ? { overflow: ["body"], shrunk: [], figureTooSmall: false } : NO_FIT) });
+    await t.approve();
+    const p = await t.get();
+    expect(p.state).toBe("review");
+    expect(reqsFor(t.provider, "review_slides")).toHaveLength(0);
+    expect(p.slides[0].issues).toEqual(["No logo uploaded", "Visual check skipped: this model can't see images"]);
+    expect(p.slides[2].issues).toEqual(["Text doesn't fit: body"]);
+  });
+
+  it("keeps going when the visual check throws, noting that it was skipped", async () => {
+    const t = await setup({ review_slides: [() => { throw new Error("Provider overloaded"); }] });
+    await t.approve();
+    const p = await t.get();
+    expect(p.state).toBe("review");
+    expect(p.slides[0].issues).toEqual(["No logo uploaded", "Visual check skipped: Provider overloaded"]);
+    expect(reqsFor(t.provider, "revise_slides")).toHaveLength(0);
+  });
+
+  it("leaves the existing PNGs untouched when a redo fails on a later preset", async () => {
+    const t = await setup({ revise_slides: [revise(3, "Loops win.")] }, { presets: ["carousel-4x5", "square"] });
+    await t.approve();
+    const pngs = (await t.get()).outputs.filter((o: any) => o.kind === "png");
+    const paths = t.db.prepare("select path from studio_outputs where project_id = ? and kind = 'png' order by id").all(t.id).map((r: any) => r.path as string);
+    const before = paths.map((f) => readFileSync(f));
+    t.deps.render = async (input) => {
+      if (input.preset === "square") throw new Error("font failed to load");
+      mkdirSync(input.outDir, { recursive: true });
+      return input.slides.map((s) => {
+        const path = join(input.outDir, `${input.preset}-${s.n}.png`);
+        writeFileSync(path, "half-finished redo");
+        return { n: s.n, path, fit: NO_FIT };
+      });
+    };
+    const res = await t.post("/slides/3/redo", { comment: "Make slide 3 punchier." });
+    expect(res.statusCode).toBeGreaterThanOrEqual(400);
+    expect(pngs).toHaveLength(8);
+    expect(paths.map((f) => readFileSync(f))).toEqual(before);
+    expect(readdirSync(join(t.config.studioDir, "projects", String(t.id))).sort()).toEqual(["out", "previews"]);
   });
 
   it("on boot, marks interrupted projects and sources as failed", async () => {
