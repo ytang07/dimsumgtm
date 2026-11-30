@@ -1,0 +1,110 @@
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import sharp from "sharp";
+import { beforeAll, describe, expect, it } from "vitest";
+import { deriveDiagrams, reviseDiagram } from "../../studio/create/diagrams";
+import type { ScriptCtx } from "../../studio/create/script";
+import { DEFAULT_SETTINGS } from "../../studio/style/store";
+import type { Passage, Slide, SourceImage } from "../../studio/types";
+import { call, scriptedProvider } from "../helpers/scripted-provider";
+
+const P = (id: number, text: string): Passage => ({ id, sourceId: 1, n: id, section: null, text });
+const passages = [P(11, "ReAct interleaves reasoning traces and actions: the model writes a thought, takes an action, and reads the observation."), P(12, "Chain-of-thought reasons without acting, so errors in its facts go unchecked.")];
+const ctx: ScriptCtx = {
+  sourceText: passages.map((p) => `[P${p.id}] ${p.text}`).join("\n"), rules: [], settings: DEFAULT_SETTINGS, sources: [], note: undefined,
+  passageIds: new Set([11, 12]), imageIds: new Set([3, 4]), passages: new Map(passages.map((p) => [p.id, p])),
+};
+const slides: Slide[] = [{ n: 1, layout: "point", slots: { heading: "Loop", body: "Thought, action, observation." }, figureImageId: null, take: null, claims: [{ text: "ReAct loops", kind: "fact", passageIds: [11], status: "traced", reason: null, keptAt: null }], issues: [], changedInReview: false }];
+let images: SourceImage[];
+beforeAll(async () => {
+  const dir = mkdtempSync(join(tmpdir(), "fig-"));
+  const path = join(dir, "fig1.png");
+  await sharp({ create: { width: 1600, height: 900, channels: 3, background: "white" } }).png().toFile(path);
+  images = [
+    { id: 3, sourceId: 1, n: 1, path, width: 1600, height: 900, caption: "Figure 1: ReAct loop of Thought, Action and Observation.", description: "A loop: Thought leads to Action, Action to Observation, back to Thought.", slideWorthy: true },
+    { id: 4, sourceId: 1, n: 2, path, width: 1600, height: 900, caption: "Table 2: results", description: "A results table.", slideWorthy: false },
+  ];
+});
+
+const loop = (extra: Record<string, unknown> = {}) => ({
+  title: "The ReAct loop",
+  nodes: [
+    { id: "t", label: "Thought", kind: "model", passageIds: [11] },
+    { id: "a", label: "Action", kind: "tool", passageIds: [11] },
+    { id: "o", label: "Observation", kind: "input", passageIds: [11] },
+  ],
+  edges: [{ from: "t", to: "a" }, { from: "a", to: "o" }, { from: "o", to: "t", label: "next turn" }],
+  groups: [],
+  steps: [
+    { nodeIds: ["t"], edgeIds: [], caption: "The model writes a thought about what to do next.", passageIds: [11] },
+    { nodeIds: ["a", "o"], edgeIds: [0, 1, 2], caption: "It acts, reads the observation, and thinks again.", passageIds: [11] },
+  ],
+  ...extra,
+});
+const plan = (items: unknown[]) => call("plan_diagrams", { diagrams: items });
+
+describe("deriveDiagrams", () => {
+  it("plans a redraw and an invented flow; the redraw sees the figure", async () => {
+    const flow = loop({ title: "CoT vs ReAct", nodes: [{ id: "c", label: "Chain-of-thought", kind: "model", passageIds: [12] }, { id: "r", label: "ReAct", kind: "model", passageIds: [11] }], edges: [{ from: "c", to: "r" }], steps: [{ nodeIds: ["c"], edgeIds: [], caption: "Chain-of-thought reasons without acting.", passageIds: [12] }, { nodeIds: ["r"], edgeIds: [0], caption: "ReAct checks facts by acting.", passageIds: [11] }] });
+    const provider = scriptedProvider([[plan([{ title: "The ReAct loop", sourceImageId: 3, focus: "the loop" }, { title: "CoT vs ReAct", sourceImageId: null, focus: "the difference" }])], [call("write_diagram", loop())], [call("write_diagram", flow)]]);
+    const ds = await deriveDiagrams(provider, ctx, slides, images, "Focus the diagram on the loop.", true);
+    expect(ds.map((d) => [d.n, d.title, d.sourceImageId])).toEqual([[1, "The ReAct loop", 3], [2, "CoT vs ReAct", null]]);
+    expect(ds[0].issues).toEqual([]);
+    expect(ds[0].steps[0].claim).toMatchObject({ text: "The model writes a thought about what to do next.", status: "traced", passageIds: [11] });
+    expect(ds[0].nodes[0]).toMatchObject({ id: "t", label: "Thought", kind: "model", group: null });
+    expect(ds[0].edges[2]).toEqual({ from: "o", to: "t", label: "next turn" });
+    const redraw = (provider.requests[1].messages[0] as any).content;
+    expect(redraw.some((p: any) => p.type === "image")).toBe(true);
+    expect((provider.requests[2].messages[0] as any).content.some((p: any) => p.type === "image")).toBe(false);
+    expect(JSON.stringify(provider.requests[0])).toContain("Focus the diagram on the loop.");
+  });
+
+  it("retries a diagram whose arrow points at a missing box", async () => {
+    const bad = loop({ edges: [{ from: "t", to: "zzz" }] });
+    const provider = scriptedProvider([[plan([{ title: "The ReAct loop", sourceImageId: 3, focus: "loop" }])], [call("write_diagram", bad)], [call("write_diagram", loop())]]);
+    const [d] = await deriveDiagrams(provider, ctx, slides, images, null, true);
+    expect(d.edges).toHaveLength(3);
+    expect(JSON.stringify(provider.requests[2])).toContain("zzz");
+  });
+
+  it("flags a redrawn box that isn't in the figure or the text", async () => {
+    const extra = loop({ nodes: [...loop().nodes, { id: "p", label: "Planner module", kind: "process", passageIds: [] }], steps: [...loop().steps, { nodeIds: ["p"], edgeIds: [], caption: "A planner decides.", passageIds: [11] }] });
+    const provider = scriptedProvider([[plan([{ title: "The ReAct loop", sourceImageId: 3, focus: "loop" }])], [call("write_diagram", extra)]]);
+    const [d] = await deriveDiagrams(provider, ctx, slides, images, null, true);
+    expect(d.issues).toEqual(["Not in the figure or text: Planner module"]);
+  });
+
+  it("draws from the description alone when the model can't see images, and says so", async () => {
+    const provider = scriptedProvider([[plan([{ title: "The ReAct loop", sourceImageId: 3, focus: "loop" }])], [call("write_diagram", loop())]]);
+    const [d] = await deriveDiagrams(provider, ctx, slides, images, null, false);
+    expect((provider.requests[1].messages[0] as any).content.some((p: any) => p.type === "image")).toBe(false);
+    expect(d.issues).toEqual(["Drawn from the figure's description; this model can't see images"]);
+  });
+
+  it("refuses a box that isn't in any step", async () => {
+    const lonely = loop({ nodes: [...loop().nodes, { id: "x", label: "Action", kind: "tool", passageIds: [11] }] });
+    const provider = scriptedProvider([[plan([{ title: "L", sourceImageId: null, focus: "f" }])], [call("write_diagram", lonely)], [call("write_diagram", loop())]]);
+    await deriveDiagrams(provider, ctx, slides, images, null, true);
+    expect(JSON.stringify(provider.requests[2])).toContain(`box \\"x\\" isn't in any step`);
+  });
+
+  it("refuses too many boxes", async () => {
+    const many = loop({ nodes: Array.from({ length: 13 }, (_, i) => ({ id: `n${i}`, label: "Thought", kind: "process", passageIds: [11] })) });
+    const lonely = loop({ nodes: [...loop().nodes, { id: "x", label: "Action", kind: "tool", passageIds: [11] }] });
+    const provider = scriptedProvider([[plan([{ title: "L", sourceImageId: null, focus: "f" }])], [call("write_diagram", many)], [call("write_diagram", lonely)]]);
+    await expect(deriveDiagrams(provider, ctx, slides, images, null, true)).rejects.toThrow(/Couldn't get a usable diagram/);
+    // The retry quotes what was wrong with the first answer.
+    expect(JSON.stringify(provider.requests[2])).toMatch(/nodes.*12|12.*nodes/);
+  });
+});
+
+describe("reviseDiagram", () => {
+  it("rewrites one diagram from problems and keeps its number and source", async () => {
+    const provider = scriptedProvider([[call("write_diagram", loop({ title: "ReAct, simpler" }))]]);
+    const before = (await deriveDiagrams(scriptedProvider([[plan([{ title: "L", sourceImageId: 3, focus: "f" }])], [call("write_diagram", loop())]]), ctx, slides, images, null, true))[0];
+    const d = await reviseDiagram(provider, ctx, { ...before, n: 2 }, images, ["Diagram too dense"], true);
+    expect(d).toMatchObject({ n: 2, title: "ReAct, simpler", sourceImageId: 3 });
+    expect(JSON.stringify(provider.requests[0])).toContain("Diagram too dense");
+  });
+});

@@ -244,3 +244,25 @@ describe("making the infographic", () => {
     expect((await t.post("/infographic/keep", { point: 7, claim: 0 })).statusCode).toBe(404);
   });
 });
+
+describe("planning the diagrams", () => {
+  it("writes diagram specs when the diagram is wanted, and none otherwise", async () => {
+    const steps = (ids: number[]) => [
+      { nodeIds: ["e"], edgeIds: [], caption: "Evals ran in a loop.", passageIds: ids },
+      { nodeIds: ["r"], edgeIds: [0], caption: "Errors fell across runs.", passageIds: ids },
+    ];
+    const t = await setup(
+      {
+        plan_diagrams: [[call("plan_diagrams", { diagrams: [{ title: "The eval loop", focus: "how evals run" }] })]],
+        write_diagram: [(req) => [call("write_diagram", { title: "The eval loop", nodes: [{ id: "e", label: "Evals", kind: "process", passageIds: passageIdsIn(req) }, { id: "r", label: "Errors", kind: "output", passageIds: passageIdsIn(req) }], edges: [{ from: "e", to: "r" }], steps: steps(passageIdsIn(req)) })]],
+      },
+      { formats: { carousel: true, infographic: false, diagram: true } },
+    );
+    delete t.deps.derive;
+    await t.approve();
+    const p = await t.get();
+    expect(p.state).toBe("review");
+    expect(p.diagrams.map((d: any) => [d.n, d.title, d.sourceImageId, d.issues])).toEqual([[1, "The eval loop", null, []]]);
+    expect(p.infographic).toBeNull();
+  });
+});

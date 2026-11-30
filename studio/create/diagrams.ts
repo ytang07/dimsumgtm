@@ -1,0 +1,235 @@
+import { readFileSync } from "node:fs";
+import sharp from "sharp";
+import { z } from "zod";
+import type { ModelProvider, Part } from "../../server/providers/types";
+import { NODE_KINDS, type Claim, type Diagram, type Slide, type SourceImage } from "../types";
+import { checkLabels } from "./labels";
+import type { ScriptCtx } from "./script";
+import { callTool, rulesText, zodProblem, type Parsed } from "./tool";
+import { traceClaims } from "./trace";
+
+export const MAX_DIAGRAMS = 3;
+export const MAX_NODES = 12;
+export const STEPS = { min: 2, max: 8 };
+const LIMITS = { label: 6, edgeLabel: 3, caption: 18 };
+export const NO_FIGURE_VISION = "Drawn from the figure's description; this model can't see images";
+const FIGURE_WIDTH = 1024;
+
+const wordCount = (s: string) => s.trim().split(/\s+/).filter(Boolean).length;
+const words = (max: number) => z.string().trim().min(1).refine((s) => wordCount(s) <= max, `at most ${max} words`);
+
+const PlanArgs = z.object({
+  diagrams: z.array(z.object({ title: z.string().trim().min(1), sourceImageId: z.number().int().nullish(), focus: z.string().trim().min(1) })).min(1).max(MAX_DIAGRAMS),
+});
+
+const DiagramArgs = z.object({
+  title: z.string().trim().min(1),
+  nodes: z.array(z.object({ id: z.string().trim().min(1), label: words(LIMITS.label), kind: z.enum(NODE_KINDS as [string, ...string[]]), group: z.string().nullish(), passageIds: z.array(z.number().int()).default([]) })).min(2).max(MAX_NODES),
+  edges: z.array(z.object({ from: z.string(), to: z.string(), label: words(LIMITS.edgeLabel).nullish() })).default([]),
+  groups: z.array(z.object({ id: z.string().trim().min(1), label: z.string().trim().min(1) })).default([]),
+  steps: z.array(z.object({ nodeIds: z.array(z.string()).default([]), edgeIds: z.array(z.number().int()).default([]), caption: words(LIMITS.caption), passageIds: z.array(z.number().int()).default([]) })).min(STEPS.min).max(STEPS.max),
+});
+
+const PLAN_TOOL = {
+  name: "plan_diagrams",
+  description: "Choose the diagrams that explain how the material works.",
+  parameters: {
+    type: "object",
+    properties: {
+      diagrams: {
+        type: "array",
+        minItems: 1,
+        maxItems: MAX_DIAGRAMS,
+        items: {
+          type: "object",
+          properties: {
+            title: { type: "string" },
+            sourceImageId: { type: "number", description: "The figure I<id> to redraw, without the I. Leave out to build a flow from the text." },
+            focus: { type: "string", description: "What this diagram explains, in one line." },
+          },
+          required: ["title", "focus"],
+        },
+      },
+    },
+    required: ["diagrams"],
+  },
+};
+
+const DIAGRAM_TOOL = {
+  name: "write_diagram",
+  description: "Write one diagram as boxes, arrows, optional groups, and the steps that build it up.",
+  parameters: {
+    type: "object",
+    properties: {
+      title: { type: "string" },
+      nodes: {
+        type: "array",
+        maxItems: MAX_NODES,
+        items: {
+          type: "object",
+          properties: {
+            id: { type: "string", description: "Short and unique, like \"t\" or \"env\"." },
+            label: { type: "string", description: `At most ${LIMITS.label} words.` },
+            kind: { type: "string", enum: NODE_KINDS },
+            group: { type: "string", description: "A group id, if the box sits in a group." },
+            passageIds: { type: "array", items: { type: "number" }, description: "Passages P<id> that name or describe this box." },
+          },
+          required: ["id", "label", "kind", "passageIds"],
+        },
+      },
+      edges: { type: "array", items: { type: "object", properties: { from: { type: "string" }, to: { type: "string" }, label: { type: "string", description: `At most ${LIMITS.edgeLabel} words.` } }, required: ["from", "to"] } },
+      groups: { type: "array", items: { type: "object", properties: { id: { type: "string" }, label: { type: "string" } }, required: ["id", "label"] } },
+      steps: {
+        type: "array",
+        minItems: STEPS.min,
+        maxItems: STEPS.max,
+        items: {
+          type: "object",
+          properties: {
+            nodeIds: { type: "array", items: { type: "string" }, description: "Boxes that appear in this step." },
+            edgeIds: { type: "array", items: { type: "number" }, description: "Indexes into edges of the arrows drawn in this step." },
+            caption: { type: "string", description: `What happens in this step, at most ${LIMITS.caption} words.` },
+            passageIds: { type: "array", items: { type: "number" }, description: "Passages P<id> the caption rests on." },
+          },
+          required: ["nodeIds", "edgeIds", "caption", "passageIds"],
+        },
+      },
+    },
+    required: ["title", "nodes", "edges", "steps"],
+  },
+};
+
+const figureText = (img: SourceImage | undefined) => (img ? [img.caption, img.description].filter(Boolean).join("\n") : "");
+const imageLine = (i: SourceImage) => `[I${i.id}]${i.slideWorthy ? "" : " (not slide-worthy)"} ${figureText(i) || "(no caption)"}`;
+const slidesText = (slides: Slide[]) => JSON.stringify(slides.map((s) => ({ n: s.n, layout: s.layout, slots: s.slots, take: s.take })), null, 1);
+
+async function figurePart(img: SourceImage): Promise<Part> {
+  const png = await sharp(readFileSync(img.path)).resize({ width: FIGURE_WIDTH, withoutEnlargement: true }).png().toBuffer();
+  return { type: "image", mediaType: "image/png", base64: png.toString("base64") };
+}
+
+// Every cross-reference must hold, or the model is asked again.
+function parseDiagram(ctx: ScriptCtx) {
+  return (args: unknown): Parsed<z.infer<typeof DiagramArgs>> => {
+    const r = DiagramArgs.safeParse(args);
+    if (!r.success) return { ok: false, error: zodProblem(r.error) };
+    const d = r.data;
+    const errors: string[] = [];
+    const ids = new Set(d.nodes.map((n) => n.id));
+    if (ids.size !== d.nodes.length) errors.push("box ids must be unique");
+    const groups = new Set(d.groups.map((g) => g.id));
+    for (const n of d.nodes) if (n.group && !groups.has(n.group)) errors.push(`box "${n.id}" is in a group "${n.group}" that isn't listed`);
+    d.edges.forEach((e, i) => {
+      if (!ids.has(e.from) || !ids.has(e.to)) errors.push(`arrow ${i} (${e.from} → ${e.to}) points at a box that doesn't exist`);
+    });
+    d.steps.forEach((s, i) => {
+      for (const id of s.nodeIds) if (!ids.has(id)) errors.push(`step ${i + 1} names a box "${id}" that doesn't exist`);
+      for (const e of s.edgeIds) if (e < 0 || e >= d.edges.length) errors.push(`step ${i + 1} names arrow ${e}, which doesn't exist`);
+    });
+    const shown = new Set(d.steps.flatMap((s) => s.nodeIds));
+    for (const n of d.nodes) if (!shown.has(n.id)) errors.push(`box "${n.id}" isn't in any step`);
+    const stray = [...new Set([...d.nodes.flatMap((n) => n.passageIds), ...d.steps.flatMap((s) => s.passageIds)].filter((id) => !ctx.passageIds.has(id)))];
+    if (stray.length) errors.push(`unknown passages: ${stray.map((id) => `P${id}`).join(", ")}`);
+    return errors.length ? { ok: false, error: errors.join("; ") } : { ok: true, value: d };
+  };
+}
+
+const SYSTEM = (ctx: ScriptCtx) =>
+  [
+    "You draw architecture and flow diagrams for Yujian's short videos, in English. A diagram explains how something works: its parts, and how work or data flows between them.",
+    "A diagram is boxes (nodes), arrows (edges), optional groups, and 2 to 8 steps. Each step adds boxes and arrows and has a caption; the video builds the diagram up step by step.",
+    `At most ${MAX_NODES} boxes. Labels are at most ${LIMITS.label} words, arrow labels at most ${LIMITS.edgeLabel}, captions at most ${LIMITS.caption}. Every box appears in some step.`,
+    "When redrawing a figure, use only the boxes and arrows the figure shows, with its own words for labels. Never add a box the figure or the text doesn't have.",
+    "When building a flow from the text, every box and caption must come from the passages; list the passage ids each rests on.",
+    "Yujian's style rules:",
+    rulesText(ctx.rules),
+  ].join("\n");
+
+async function writeOne(provider: ModelProvider, ctx: ScriptCtx, plan: { title: string; sourceImageId: number | null; focus: string }, images: SourceImage[], vision: boolean, extra: string[]): Promise<Diagram> {
+  const img = plan.sourceImageId != null ? images.find((i) => i.id === plan.sourceImageId) : undefined;
+  const user = [
+    `Sources:\n\n${ctx.sourceText}`,
+    "",
+    `Diagram: ${plan.title}`,
+    `It explains: ${plan.focus}`,
+    img ? `Redraw figure I${img.id}. Its caption and description:\n${figureText(img) || "(none)"}${vision ? "\nThe figure itself is attached." : ""}` : "Build a flow from the text; there's no figure to redraw.",
+    ...extra,
+  ].join("\n");
+  const d = await callTool(provider, {
+    system: SYSTEM(ctx),
+    user,
+    parts: img && vision ? [await figurePart(img)] : [],
+    tool: DIAGRAM_TOOL,
+    maxTokens: 4000,
+    failure: "Couldn't get a usable diagram from the model",
+    parse: parseDiagram(ctx),
+  });
+  const diagram: Diagram = {
+    n: 0,
+    title: d.title,
+    sourceImageId: img?.id ?? null,
+    nodes: d.nodes.map((n) => ({ id: n.id, label: n.label, kind: n.kind as Diagram["nodes"][number]["kind"], group: n.group ?? null, passageIds: n.passageIds })),
+    edges: d.edges.map((e) => ({ from: e.from, to: e.to, label: e.label ?? null })),
+    groups: d.groups,
+    steps: d.steps.map((s) => {
+      const claim: Claim = { text: s.caption, kind: "fact", passageIds: s.passageIds, status: "traced", reason: null, keptAt: null };
+      return { nodeIds: s.nodeIds, edgeIds: s.edgeIds, caption: s.caption, claim: traceClaims([claim], s.caption, ctx.passages, null)[0] };
+    }),
+    issues: [],
+  };
+  const issues = checkLabels(diagram, { figureText: figureText(img), passages: ctx.passages });
+  if (img && !vision) issues.push(NO_FIGURE_VISION);
+  return { ...diagram, issues };
+}
+
+/**
+ * Plans 1–3 diagrams from the approved carousel, favouring the sources' own structural figures, and writes each one.
+ * A redraw sees the figure when the model has vision; otherwise it works from the figure's caption and description, and says so.
+ */
+export async function deriveDiagrams(provider: ModelProvider, ctx: ScriptCtx, slides: Slide[], images: SourceImage[], note: string | null, vision: boolean): Promise<Diagram[]> {
+  const known = new Set(images.map((i) => i.id));
+  const plans = await callTool(provider, {
+    system: [
+      "You pick the diagrams for a short video that explains how the material in Yujian's carousel works: 1 to 3, one per distinct mechanism.",
+      "Prefer redrawing a source figure that shows a structure (an architecture, a pipeline, a loop). Build a flow from the text when no figure shows the mechanism.",
+      "Never pick a chart or results table to redraw.",
+    ].join("\n"),
+    user: [
+      `Sources:\n\n${ctx.sourceText}`,
+      "",
+      `Figures:\n${images.map(imageLine).join("\n") || "(none)"}`,
+      "",
+      `The approved carousel:\n${slidesText(slides)}`,
+      ...(note ? ["", `Yujian's note for the infographic and diagrams: ${note}`] : []),
+    ].join("\n"),
+    tool: PLAN_TOOL,
+    maxTokens: 1500,
+    failure: "Couldn't get a usable diagram plan from the model",
+    parse: (args) => {
+      const r = PlanArgs.safeParse(args);
+      if (!r.success) return { ok: false, error: zodProblem(r.error) };
+      const bad = r.data.diagrams.map((d) => d.sourceImageId).filter((id): id is number => id != null && !known.has(id));
+      return bad.length ? { ok: false, error: `unknown figures: ${bad.map((id) => `I${id}`).join(", ")}` } : { ok: true, value: r.data.diagrams };
+    },
+  });
+  const out: Diagram[] = [];
+  for (const [i, plan] of plans.entries()) {
+    const d = await writeOne(provider, ctx, { ...plan, sourceImageId: plan.sourceImageId ?? null }, images, vision, note ? [`Yujian's note: ${note}`] : []);
+    out.push({ ...d, n: i + 1 });
+  }
+  return out;
+}
+
+// Rewrites one diagram to fix `problems` (from its render and review, or Yujian's comment), keeping its number and its figure.
+export async function reviseDiagram(provider: ModelProvider, ctx: ScriptCtx, d: Diagram, images: SourceImage[], problems: string[], vision: boolean): Promise<Diagram> {
+  const { n: _n, issues: _issues, ...current } = d;
+  const next = await writeOne(provider, ctx, { title: d.title, sourceImageId: d.sourceImageId, focus: d.title }, images, vision, [
+    "",
+    `The current diagram:\n${JSON.stringify({ ...current, steps: current.steps.map(({ claim, ...s }) => ({ ...s, passageIds: claim.passageIds })) }, null, 1)}`,
+    "",
+    `Change it to address these, and keep everything else as it is:\n${problems.map((p) => `- ${p}`).join("\n")}`,
+  ]);
+  // A caption Yujian kept stays kept while its words are unchanged.
+  const kept = new Map(d.steps.filter((s) => s.claim.status === "kept").map((s) => [s.caption, s.claim]));
+  return { ...next, n: d.n, steps: next.steps.map((s) => (kept.has(s.caption) ? { ...s, claim: kept.get(s.caption)! } : s)) };
+}

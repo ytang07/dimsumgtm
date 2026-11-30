@@ -3,11 +3,13 @@ import { basename, join } from "node:path";
 import { now, type Db } from "../../server/db/client";
 import { getModel } from "../../server/providers/registry";
 import type { StudioDeps } from "../library/add";
+import { getImages } from "../library/store";
 import { getBrand, listRules } from "../style/store";
 import type { Infographic, Project } from "../types";
+import { deriveDiagrams } from "./diagrams";
 import { deriveInfographic, reviseInfographic } from "./infographic";
 import { presetsFor } from "./presets";
-import { getDiagrams, getInfographic, getOutputFiles, getSlides, saveInfographic, setProgress } from "./projects";
+import { getDiagrams, getInfographic, getOutputFiles, getSlides, saveDiagrams, saveInfographic, setProgress } from "./projects";
 import type { FitReport } from "./render";
 import { infographicIssues, reportOnly, reviewInfographic } from "./review";
 import { outDir, projectDir, resolvers, scriptCtx, trackedProvider } from "./runner";
@@ -30,6 +32,11 @@ export const deriveFormats: DeriveFn = async (deps, project, note) => {
     setProgress(db, project.id, "Planning the infographic");
     saveInfographic(db, project.id, await deriveInfographic(provider, ctx, slides, note));
   } else saveInfographic(db, project.id, null);
+  if (project.formats.diagram) {
+    setProgress(db, project.id, "Planning the diagrams");
+    const vision = getModel(db, project.modelId)?.caps.vision !== false;
+    saveDiagrams(db, project.id, await deriveDiagrams(provider, ctx, slides, getImages(db, project.sourceIds), note, vision));
+  } else saveDiagrams(db, project.id, []);
 };
 
 // Renders, reviews and stores the infographic and diagram video.
