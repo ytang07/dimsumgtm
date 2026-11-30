@@ -66,6 +66,13 @@ describe("rules", () => {
     expect(p.requests[0].forceTool).toBe("extract_rules");
   });
 
+  it("extractRules retries when settings are inconsistent", async () => {
+    const bad = call("extract_rules", { pieceOnly: "", always: [], settings: { slideCount: { min: 12, max: 3 } } });
+    const p = scriptedProvider([[bad], [call("extract_rules", { pieceOnly: "ok", always: [], settings: { slideCount: { min: 3, max: 12 } } })]]);
+    expect((await extractRules(p, "c", [], "")).settings).toEqual({ slideCount: { min: 3, max: 12 } });
+    expect(p.requests).toHaveLength(2);
+  });
+
   it("extractRules retries once on invalid args, then throws", async () => {
     const bad = call("extract_rules", { always: [{ text: "", replaces: "x" }] });
     const p = scriptedProvider([[bad], [bad]]);
@@ -97,7 +104,23 @@ describe("style routes", () => {
     expect(style.assets.logo).toEqual({ id: up.json().id, mime: "image/svg+xml", name: null });
     expect(JSON.stringify(style)).not.toContain("path");
     const file = await app.inject({ url: `/api/studio/assets/${up.json().id}` });
+    expect(file.headers["content-security-policy"]).toBe("default-src 'none'; style-src 'unsafe-inline'; sandbox");
+    expect(file.headers["x-content-type-options"]).toBe("nosniff");
     expect(file.headers["content-type"]).toContain("image/svg+xml");
+  });
+
+  it("PUT rejects inconsistent settings and assets of the wrong role", async () => {
+    const { app } = await setup();
+    const put = (payload: any): Promise<{ statusCode: number }> => app.inject({ method: "PUT", url: "/api/studio/style", payload });
+    expect((await put({ settings: { slideCount: { min: 12, max: 3 } } })).statusCode).toBe(400);
+    expect((await put({ settings: { defaultPresets: [] } })).statusCode).toBe(400);
+    expect((await put({ settings: { maxWordsPerSlide: 100000 } })).statusCode).toBe(400);
+    const font = (await app.inject({ method: "POST", url: "/api/studio/style/assets?role=font", headers: { "content-type": "font/woff2" }, payload: Buffer.from("f") })).json();
+    const logo = (await app.inject({ method: "POST", url: "/api/studio/style/assets?role=logo", headers: { "content-type": "image/svg+xml" }, payload: logoSvg })).json();
+    expect((await put({ kit: { logoAssetId: font.id } })).statusCode).toBe(400);
+    expect((await put({ kit: { headshotAssetId: logo.id } })).statusCode).toBe(400);
+    expect((await put({ kit: { fonts: { body: { assetId: logo.id } } } })).statusCode).toBe(400);
+    expect((await put({ kit: { fonts: { body: { assetId: font.id } } } })).statusCode).toBe(200);
   });
 
   it("sample-colors is 400 without a logo or without blue/yellow", async () => {

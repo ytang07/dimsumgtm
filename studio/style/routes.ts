@@ -5,7 +5,7 @@ import { getAsset, saveAsset, toPng, UnsupportedImageError, type AssetRole, type
 import { studioPaths } from "../paths";
 import type { StudioDeps } from "../library/add";
 import { sampleLogoColors } from "./colors";
-import { addRule, BUILTIN_FONTS, deleteRule, getBrand, getRule, listRules, saveBrand, undoRule, updateRule } from "./store";
+import { addRule, BUILTIN_FONTS, deleteRule, getBrand, getRule, listRules, saveBrand, SettingsPatch, undoRule, updateRule } from "./store";
 
 export const STYLE_UPLOAD_TYPES = ["image/svg+xml", "font/ttf", "font/otf", "font/woff2"];
 const IMAGE_TYPES = ["image/png", "image/jpeg", "image/webp", "image/svg+xml"];
@@ -31,15 +31,7 @@ const Put = z.object({
     .partial()
     .strict()
     .optional(),
-  settings: z
-    .object({
-      maxWordsPerSlide: z.number().int().min(5).max(200),
-      slideCount: z.object({ min: z.number().int().min(1), max: z.number().int().max(30) }).refine((s) => s.min <= s.max),
-      defaultPresets: z.array(z.enum(["carousel-4x5", "square", "landscape"])).min(1),
-    })
-    .partial()
-    .strict()
-    .optional(),
+  settings: SettingsPatch.optional(),
 });
 const Text = z.object({ text: z.string().trim().min(1).max(1000) });
 
@@ -66,8 +58,9 @@ export async function styleRoutes(app: FastifyInstance, deps: StudioDeps) {
     const r = Put.safeParse(req.body);
     if (!r.success) return bad(reply, r.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; "));
     const { kit, settings } = r.data;
-    const ids = [kit?.logoAssetId, kit?.headshotAssetId, kit?.fonts?.heading, kit?.fonts?.body].flatMap((v) => (v == null ? [] : typeof v === "number" ? [v] : "assetId" in v ? [v.assetId] : []));
-    if (ids.some((id) => !getAsset(db, id))) return bad(reply, "That file isn't in the style guide.");
+    const wrong = (id: number | null | undefined, role: AssetRole) => id != null && getAsset(db, id)?.role !== role;
+    const fontIds = [kit?.fonts?.heading, kit?.fonts?.body].flatMap((f) => (f && "assetId" in f ? [f.assetId] : []));
+    if (wrong(kit?.logoAssetId, "logo") || wrong(kit?.headshotAssetId, "headshot") || fontIds.some((id) => wrong(id, "font"))) return bad(reply, "That file isn't the right kind for this spot in the style guide.");
     saveBrand(db, { kit, settings } as Parameters<typeof saveBrand>[1]);
     return snapshot();
   });
@@ -143,6 +136,8 @@ export async function styleRoutes(app: FastifyInstance, deps: StudioDeps) {
   app.get<{ Params: { id: string } }>("/api/studio/assets/:id", async (req, reply) => {
     const a = getAsset(db, Number(req.params.id));
     if (!a || !existsSync(a.path)) return reply.code(404).send({ error: "Not found" });
+    // Uploaded SVGs can carry scripts: serve them inert.
+    reply.header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox").header("X-Content-Type-Options", "nosniff");
     return reply.type(a.mime).send(createReadStream(a.path));
   });
 }

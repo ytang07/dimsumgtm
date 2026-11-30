@@ -1,20 +1,14 @@
 import { z } from "zod";
 import type { Db } from "../../server/db/client";
 import type { ModelProvider } from "../../server/providers/types";
-import { addRule, saveBrand, type Rule, type StudioSettings } from "./store";
+import { addRule, saveBrand, SettingsPatch, type Rule, type StudioSettings } from "./store";
 
 export interface Extracted { pieceOnly: string; always: { text: string; replaces: number[] }[]; settings: Partial<StudioSettings> }
 
 const Args = z.object({
   pieceOnly: z.string().default(""),
   always: z.array(z.object({ text: z.string().min(1), replaces: z.array(z.number()).default([]) })).default([]),
-  settings: z
-    .object({
-      maxWordsPerSlide: z.number().int().positive().optional(),
-      slideCount: z.object({ min: z.number().int().positive(), max: z.number().int().positive() }).optional(),
-      defaultPresets: z.array(z.enum(["carousel-4x5", "square", "landscape"])).optional(),
-    })
-    .default({}),
+  settings: SettingsPatch.default({}),
 });
 
 const TOOL = {

@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { json, now, parseJson, type Db } from "../../server/db/client";
 import type { PresetId } from "../types";
 
@@ -93,3 +94,13 @@ export function undoRule(db: Db, id: number): Rule[] {
   restore();
   return listRules(db);
 }
+
+// One schema for settings patches, shared by the PUT route and the model's extract_rules answer.
+export const SettingsPatch = z
+  .object({
+    maxWordsPerSlide: z.number().int().min(5).max(200),
+    slideCount: z.object({ min: z.number().int().min(1).max(30), max: z.number().int().min(1).max(30) }).refine((s) => s.min <= s.max, "slideCount.min must not exceed max"),
+    defaultPresets: z.array(z.enum(["carousel-4x5", "square", "landscape"])).min(1),
+  })
+  .partial()
+  .strict();
