@@ -20,6 +20,12 @@ describe("loadConfig", () => {
     expect(c.home).toBe(join(homedir(), ".agent-hub"));
     expect(c.port).toBe(4317);
   });
+  it("puts the studio folder under home", () => {
+    const home = tmp();
+    const c = loadConfig({ AGENT_HUB_HOME: home });
+    expect(c.studioDir).toBe(join(home, "studio"));
+    expect(existsSync(c.studioDir)).toBe(true);
+  });
   it("reads PORT", () => {
     expect(loadConfig({ AGENT_HUB_HOME: tmp(), PORT: "5000" }).port).toBe(5000);
   });
