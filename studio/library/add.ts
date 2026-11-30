@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { parseJson, type Db } from "../../server/db/client";
 import type { Config } from "../../server/config";
 import type { ProviderFor } from "../../server/providers/registry";
+import type { RenderFn } from "../create/render";
 import { studioPaths } from "../paths";
 import type { ReadResult, Source, SourceKind } from "../types";
 import { parseArxivId, readArxiv } from "./arxiv";
@@ -12,12 +13,12 @@ import { readUpload } from "./file";
 import { getBrand } from "../style/store";
 import { createSource, failSource, getImages, getSource, storeRead } from "./store";
 
-// RenderFn is declared in Task 9 with the renderer.
 export interface StudioDeps {
   db: Db;
   config: Config;
   providerFor?: ProviderFor;
   readers?: Partial<{ blog: typeof readBlog; arxiv: typeof readArxiv }>;
+  render?: RenderFn;
 }
 
 export type AddInput = { url: string } | { upload: { bytes: Buffer; mime: string; name: string } };
