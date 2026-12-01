@@ -154,6 +154,7 @@ const SYSTEM = (ctx: ScriptCtx) =>
     "When redrawing a figure, use only the boxes and arrows the figure shows, with its own words for labels. Never add a box the figure or the text doesn't have.",
     "When building a flow from the text, every box and caption must come from the passages; list the passage ids each rests on.",
     "Each diagram is also narrated in Yujian's voice: an intro over the title card, a spoken line per step, and an outro over the finished diagram. Write them as he would say them aloud, in the first person, plainly; a line can explain more than its caption.",
+    "Narrate the idea, not the drawing: the viewer sees the boxes appear, so never say what's being drawn (\"I add the observation\", \"here's the arrow\", \"I reveal\").",
     "Each diagram is also a post of its own, told in this order: the hook says why it matters, the first step poses one clear question, the steps reveal what the evidence shows, and the answer closes it before anything new is raised.",
     "Yujian's style rules:",
     rulesText(ctx.rules),
@@ -300,6 +301,7 @@ const STORYSCOPE = [
   "- Thematic explicitness: the point lands through what the diagram shows; no closing moral or summary sermon.",
   "- Reader address: speak to the viewer sparingly (\"you\" in the question or the close), not in every line.",
   "- Perspective: first person, Yujian's voice; spoken, plain English that sounds natural aloud.",
+  "- The idea, not the drawing: rewrite any line that narrates the diagram's mechanics (\"I add the observation\", \"I reveal the arrow\", \"here I'm highlighting\") into what the idea is.",
   "Keep every factual statement exactly as supported by the diagram's captions and the sources; never add a claim. Keep each step's line about that step.",
   `Lines stay within ${LIMITS.line} words (steps) and ${LIMITS.bookend} words (intro, outro). Leave a line empty to keep it. Never return text for a line marked as Yujian's own.`,
 ].join("\n");

@@ -161,6 +161,8 @@ describe("narration", () => {
     const review = provider.requests[2];
     expect(review.system).toMatch(/causal chain/i);
     expect(review.system).toMatch(/StoryScope/);
+    expect(review.system).toMatch(/the idea, not the drawing/i);
+    expect(provider.requests[1].system).toMatch(/Narrate the idea, not the drawing/);
     expect(JSON.stringify(review.messages)).toContain("First the model writes down");
   });
 
