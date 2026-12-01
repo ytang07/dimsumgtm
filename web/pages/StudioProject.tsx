@@ -15,9 +15,9 @@ const KIND: Record<SourceDetail["kind"], string> = { blog: "Blog", arxiv: "arXiv
 const WORKING_NOTE: Partial<Record<ProjectDetail["state"], string>> = {
   reading: "Reading your sources and finding angles…",
   scripting: "Writing the script…",
-  rendering: "Rendering the slides and checking them…",
-  deriving: "Planning the infographic and diagrams…",
-  producing: "Making the infographic and the diagram video…",
+  deriving: "Planning and checking the diagrams and the infographic…",
+  rendering: "Rendering the carousel, with its diagram build-up…",
+  producing: "Making the diagram posts, the videos and the infographic…",
 };
 const POLL_MS = 1500;
 const PREVIEW_POLL_MS = 3000;

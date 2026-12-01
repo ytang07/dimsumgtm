@@ -1,18 +1,19 @@
 import type { ProjectState } from "../../api";
 
-const STAGES = ["Reading", "Angles", "Script", "Carousel", "Infographic and diagrams", "Review"] as const;
+// The pipeline's order: diagrams are planned before the carousel (it carries one), and the posts, videos and infographic come after it.
+const STAGES = ["Reading", "Angles", "Script", "Planning diagrams", "Carousel", "Posts and videos", "Review"] as const;
 // Where each state sits on the tracker, and whether it's the studio working or waiting on you.
 const AT: Record<Exclude<ProjectState, "failed">, { i: number; working: boolean }> = {
   reading: { i: 0, working: true },
   angles: { i: 1, working: false },
   scripting: { i: 2, working: true },
   script: { i: 2, working: false },
-  rendering: { i: 3, working: true },
-  carousel: { i: 3, working: false },
-  deriving: { i: 4, working: true },
-  producing: { i: 4, working: true },
-  review: { i: 5, working: false },
-  done: { i: 6, working: false },
+  deriving: { i: 3, working: true },
+  rendering: { i: 4, working: true },
+  carousel: { i: 4, working: false },
+  producing: { i: 5, working: true },
+  review: { i: 6, working: false },
+  done: { i: 7, working: false },
 };
 
 export function StageTracker({ state, failedFrom }: { state: ProjectState; failedFrom: ProjectState | null }) {
