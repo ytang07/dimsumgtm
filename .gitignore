@@ -3,3 +3,5 @@ dist
 .env.local
 tests/fixtures/private/
 .superpowers/
+# Local secrets written by `elevenlabs onboard`
+/.env
