@@ -132,6 +132,46 @@ describe("posts: hooks, answers and placement", () => {
   });
 });
 
+describe("narration", () => {
+  const narrated = (extra: Record<string, unknown> = {}) =>
+    loop({
+      intro: "Most models answer from memory. What if they could check?",
+      steps: [
+        { ...loop().steps[0], narration: "First the model writes down what it thinks it should do next." },
+        { ...loop().steps[1], narration: "Then it acts, reads what comes back, and thinks again with that in hand." },
+      ],
+      outro: "That loop is why ReAct makes fewer things up.",
+      ...extra,
+    });
+
+  it("writes a line for every step, then checks and revises it with StoryScope", async () => {
+    const provider = scriptedProvider([
+      [plan([{ title: "The ReAct loop", sourceImageId: null, focus: "f" }])],
+      [call("write_diagram", narrated())],
+      [call("review_narration", { intro: "Ask a model a fact and it guesses. What if it could look?", steps: ["", "Then it acts, reads what comes back, and thinks again."], outro: "", notes: ["The intro now poses the question before the reveal."] })],
+    ]);
+    const [d] = await deriveDiagrams(provider, ctx, slides, images, null, true);
+    expect(d.narration).toEqual({
+      intro: "Ask a model a fact and it guesses. What if it could look?",
+      steps: ["First the model writes down what it thinks it should do next.", "Then it acts, reads what comes back, and thinks again."],
+      outro: "That loop is why ReAct makes fewer things up.",
+      edited: [false, false, false, false],
+      notes: ["The intro now poses the question before the reveal."],
+    });
+    const review = provider.requests[2];
+    expect(review.system).toMatch(/causal chain/i);
+    expect(review.system).toMatch(/StoryScope/);
+    expect(JSON.stringify(review.messages)).toContain("First the model writes down");
+  });
+
+  it("refuses a step line that runs too long", async () => {
+    const long = narrated({ steps: [{ ...loop().steps[0], narration: "word ".repeat(60) }, { ...loop().steps[1], narration: "ok" }] });
+    const provider = scriptedProvider([[plan([{ title: "L", sourceImageId: null, focus: "f" }])], [call("write_diagram", long)], [call("write_diagram", narrated())], [call("review_narration", {})]]);
+    const [d] = await deriveDiagrams(provider, ctx, slides, images, null, true);
+    expect(d.narration.steps[0]).toBe("First the model writes down what it thinks it should do next.");
+  });
+});
+
 describe("style rules", () => {
   it("planning and writing diagrams both follow the style guide, including how animations tell their story", async () => {
     const rule = "Animations: show why the problem matters, ask one clear question, reveal evidence, then answer it before the next question.";

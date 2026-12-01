@@ -88,7 +88,7 @@ export async function setup(queues: Record<string, Reply[]>, opts: { fit?: FitFn
   const provider = router({ propose_angles: [[call("propose_angles", { angles: ANGLES })]], write_script: [(req) => [call("write_script", { slides: raw(passageIdsIn(req)) })]], ...queues });
   const stub = stubRender(opts.fit);
   // The infographic and diagram steps are recorded, not run: their own tests cover them.
-  const formats = { derives: [] as { n: number; note: string | null }[], produces: 0, fail: { derive: "", produce: "" }, decks: [] as { n: number; preset: string }[], placeAfter: 2 as number | null };
+  const formats = { derives: [] as { n: number; note: string | null }[], produces: 0, fail: { derive: "", produce: "" }, decks: [] as { n: number; preset: string }[], placeAfter: 2 as number | null, plans: 0 };
   const deps: StudioDeps = {
     db, config, providerFor: (): ModelProvider => provider, render: stub.render,
     derive: async (_d, project, note) => {
@@ -96,6 +96,12 @@ export async function setup(queues: Record<string, Reply[]>, opts: { fit?: FitFn
       if (formats.fail.derive) throw new Error(formats.fail.derive);
       const step = (caption: string) => ({ nodeIds: [], edgeIds: [], caption, claim: { ...postFields.answerClaim, text: caption } });
       saveDiagrams(db, project.id, [{ ...postFields, n: 1, title: "Loop", sourceImageId: null, nodes: [], edges: [], groups: [], steps: [step("One."), step("Two.")], placeAfter: formats.placeAfter, issues: [] }]);
+    },
+    // Planning at the Script check-in is recorded too, saving the same stand-in diagram — unless the test scripted the planner's answers.
+    planDiagrams: queues.plan_diagrams || queues.write_diagram ? undefined : async (_d, project) => {
+      formats.plans++;
+      const step = (caption: string) => ({ nodeIds: [], edgeIds: [], caption, claim: { ...postFields.answerClaim, text: caption } });
+      saveDiagrams(db, project.id, [{ ...postFields, n: 1, title: "Loop", sourceImageId: null, nodes: [], edges: [], groups: [], steps: [step("One."), step("Two.")], placeAfter: formats.placeAfter, narration: { intro: "Why?", steps: ["One.", "Two."], outro: "So.", edited: [false, false, false, false], notes: [] }, issues: [] }]);
     },
     // Deck and still renders write small stand-in PNGs; decks are recorded.
     renderDiagramDeck: async (input) => {

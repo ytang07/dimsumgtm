@@ -8,12 +8,12 @@ import { applyExtracted, extractRules } from "../style/rules";
 import { listRules, type Rule } from "../style/store";
 import { FORMATS, type Format, type PresetId, type Project, type ProjectState, type Slide } from "../types";
 import { PRESETS } from "./presets";
-import { addCheckin, checkFormats, createProject, getOutputFiles, getOutputs, getProject, getSlides, listProjects, ProjectInputError, saveSlides, saveDiagrams, saveInfographic, setChosenAngle, setProgress, setDiagramNote, setFormats, setNotePending, getInfographic, getDiagrams, setPresets, setState, type Output } from "./projects";
+import { addCheckin, checkFormats, createProject, getOutputFiles, getOutputs, getProject, getSlides, listProjects, ProjectInputError, saveSlides, saveDiagrams, saveInfographic, setStale, setChosenAngle, setProgress, setDiagramNote, setFormats, setNotePending, getInfographic, getDiagrams, setPresets, setState, type Output } from "./projects";
 import { getModel } from "../../server/providers/registry";
 import { getImages } from "../library/store";
 import { reviseDiagram } from "./diagrams";
 import { mainSequence, makeDecks } from "./decks";
-import { checkDiagrams, hasSpecs, makeDiagramVideo, makeInfographic } from "./formats";
+import { checkDiagrams, hasSpecs, makeDiagramVideo, makeInfographic, planDiagrams } from "./formats";
 import { reviseInfographic } from "./infographic";
 import { BusyError, exclusive, isBusy, redoSlide, runStage, schedulePreviews, scriptCtx, trackedProvider, type Stage, type StageOpts } from "./runner";
 import { carryKept, reviseSlides, SlidesInput, toSlides, withCredits } from "./script";
@@ -128,6 +128,7 @@ export async function projectRoutes(app: FastifyInstance, deps: StudioDeps) {
     const slides = carryKept(getSlides(db, project.id), input.data.map((s) => s.n), parsed.value);
     const saved = saveSlides(db, project.id, checkSlides(withCredits(slides, ctx.sources), ctx.passages));
     schedulePreviews(deps, project.id);
+    if (getDiagrams(db, project.id).length) setStale(db, project.id, true); // the diagrams came from the script before this edit
     return { slides: saved };
   });
 
@@ -162,6 +163,7 @@ export async function projectRoutes(app: FastifyInstance, deps: StudioDeps) {
         if (pieceOnly) {
           saveSlides(db, project.id, await reviseSlides(provider, scriptCtx(db, project), slides, pieceOnly, "all"));
           schedulePreviews(deps, project.id);
+          if (getDiagrams(db, project.id).length) setStale(db, project.id, true);
         }
         return { slides: getSlides(db, project.id), savedRules };
       });
@@ -169,6 +171,43 @@ export async function projectRoutes(app: FastifyInstance, deps: StudioDeps) {
       if (err instanceof BusyError) return reply.code(409).send({ error: BUSY });
       return reply.code(502).send({ error: (err as Error).message, savedRules });
     }
+  });
+
+  // Check-in 2: plan the diagrams and their narration again from the current script.
+  app.post<{ Params: { id: string } }>("/api/studio/projects/:id/diagrams/plan", async (req, reply) => {
+    const project = atScript(Number(req.params.id), reply);
+    if (!project) return;
+    void exclusive(project.id, async () => {
+      try {
+        await planDiagrams(deps, project, null);
+        setStale(db, project.id, false);
+        setProgress(db, project.id, null);
+      } catch (err) {
+        setProgress(db, project.id, `Planning the diagrams failed: ${(err as Error).message || String(err)}`);
+      }
+    }).catch(() => {});
+    return { ...getProject(db, project.id)!, busy: true };
+  });
+
+  // Check-in 2: Yujian's own narration lines. A line he changes is marked as his, and nothing rewrites it.
+  app.put<{ Params: { id: string; n: string }; Body: { intro?: unknown; steps?: unknown; outro?: unknown } }>("/api/studio/projects/:id/diagrams/:n/narration", async (req, reply) => {
+    const project = atScript(Number(req.params.id), reply);
+    if (!project) return;
+    const diagrams = getDiagrams(db, project.id);
+    const d = diagrams.find((x) => x.n === Number(req.params.n));
+    if (!d) return reply.code(404).send({ error: "Not found" });
+    const b = req.body ?? {};
+    const str = (v: unknown) => typeof v === "string" && v.trim().length > 0;
+    if (b.intro !== undefined && !str(b.intro)) return reply.code(400).send({ error: "The intro can't be empty." });
+    if (b.outro !== undefined && !str(b.outro)) return reply.code(400).send({ error: "The outro can't be empty." });
+    if (b.steps !== undefined && (!Array.isArray(b.steps) || b.steps.length !== d.steps.length || !b.steps.every(str)))
+      return reply.code(400).send({ error: `Give one line for each of the ${d.steps.length} steps.` });
+    const n = d.narration;
+    const old = [n.intro, ...n.steps, n.outro];
+    const next = [b.intro !== undefined ? String(b.intro).trim() : n.intro, ...(b.steps !== undefined ? (b.steps as string[]).map((x) => x.trim()) : n.steps), b.outro !== undefined ? String(b.outro).trim() : n.outro];
+    const edited = old.map((t, i) => n.edited[i] || t !== next[i]);
+    const saved = saveDiagrams(db, project.id, diagrams.map((x) => (x.n === d.n ? { ...x, narration: { ...n, intro: next[0], steps: next.slice(1, -1), outro: next.at(-1)!, edited } } : x)));
+    return { diagrams: saved };
   });
 
   app.post<{ Params: { id: string } }>("/api/studio/projects/:id/approve", async (req, reply) => {

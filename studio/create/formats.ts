@@ -16,8 +16,9 @@ import type { FitReport } from "./render";
 import { infographicIssues, NO_VISION, reportOnly, reviewDiagrams, reviewInfographic, TOO_DENSE } from "./review";
 import { outDir, projectDir, resolvers, scriptCtx, trackedProvider } from "./runner";
 
-export type DeriveFn = (deps: StudioDeps, project: Project, note: string | null) => Promise<void>;
+export type DeriveFn = (deps: StudioDeps, project: Project, note: string | null, opts?: { replanDiagrams?: boolean }) => Promise<void>;
 export type ProduceFn = (deps: StudioDeps, project: Project) => Promise<void>;
+export type PlanDiagramsFn = (deps: StudioDeps, project: Project, note: string | null) => Promise<void>;
 
 const MAX_FIX_ROUNDS = 2;
 
@@ -25,7 +26,7 @@ const MAX_FIX_ROUNDS = 2;
 export const hasSpecs = (db: Db, projectId: number): boolean => !!getInfographic(db, projectId) || getDiagrams(db, projectId).length > 0;
 
 // Writes the infographic and diagram specs from the approved script. A format that isn't wanted keeps no spec.
-export const deriveFormats: DeriveFn = async (deps, project, note) => {
+export const deriveFormats: DeriveFn = async (deps, project, note, opts) => {
   const { db } = deps;
   const ctx = scriptCtx(db, project);
   const slides = getSlides(db, project.id);
@@ -35,9 +36,8 @@ export const deriveFormats: DeriveFn = async (deps, project, note) => {
     saveInfographic(db, project.id, await deriveInfographic(provider, ctx, slides, note));
   } else saveInfographic(db, project.id, null);
   if (project.formats.diagram) {
-    setProgress(db, project.id, "Planning the diagrams");
-    const vision = getModel(db, project.modelId)?.caps.vision !== false;
-    saveDiagrams(db, project.id, await deriveDiagrams(provider, ctx, slides, getImages(db, project.sourceIds), note, vision));
+    // Diagrams (and their narration) planned and reviewed at the Script check-in are kept; Update re-plans them.
+    if (opts?.replanDiagrams || !getDiagrams(db, project.id).length) await planDiagrams(deps, project, note);
     // Checked now, not later: the strongest diagram goes into the carousel next.
     lastStills.set(project.id, await checkDiagrams(deps, project, "full"));
   } else saveDiagrams(db, project.id, []);
@@ -70,6 +70,15 @@ export async function reviseFromNote(deps: StudioDeps, project: Project, note: s
 
 // The finished stills from the last check, kept for check-in 3 until the video is made.
 const lastStills = new Map<number, string[]>();
+
+/** Plans the diagrams and writes their narration (with the StoryScope pass) from the current script. */
+export async function planDiagrams(deps: StudioDeps, project: Project, note: string | null): Promise<void> {
+  if (deps.planDiagrams) return deps.planDiagrams(deps, project, note);
+  const { db } = deps;
+  setProgress(db, project.id, "Planning the diagrams and their narration");
+  const vision = getModel(db, project.modelId)?.caps.vision !== false;
+  saveDiagrams(db, project.id, await deriveDiagrams(trackedProvider(deps, project.id), scriptCtx(db, project), getSlides(db, project.id), getImages(db, project.sourceIds), note, vision));
+}
 
 // Renders, reviews and stores the infographic and diagram video.
 export const produceFormats: ProduceFn = async (deps, project) => {

@@ -168,6 +168,7 @@ describe("planning the infographic", () => {
       { formats: { carousel: true, infographic: true, diagram: false } },
     );
     delete t.deps.derive;
+    delete t.deps.planDiagrams;
     await t.approve();
     expect(await t.get()).toMatchObject({ state: "review" });
     const info = getInfographic(t.db, t.id)!;
@@ -186,6 +187,7 @@ describe("making the infographic", () => {
   async function made(queues: Record<string, any[]>, fit: (input: InfographicInput, call: number) => Partial<FitReport> = () => ({})) {
     const t = await setup({ write_infographic: [answer("Evals, on one page")], ...queues }, { presets: ["carousel-4x5", "carousel-3x4"], formats: { carousel: true, infographic: true, diagram: false } });
     delete t.deps.derive;
+    delete t.deps.planDiagrams;
     delete t.deps.produce;
     const pages: InfographicInput[] = [];
     t.deps.renderInfographic = async (input) => {
@@ -264,6 +266,7 @@ describe("planning the diagrams", () => {
       { formats: { carousel: true, infographic: false, diagram: true } },
     );
     delete t.deps.derive;
+    delete t.deps.planDiagrams;
     await t.approve();
     const p = await t.get();
     expect(p.state).toBe("review");
@@ -286,6 +289,7 @@ describe("making the diagram video", () => {
       { presets: presets as any, formats: { carousel: true, infographic: false, diagram: true } },
     );
     delete t.deps.derive;
+    delete t.deps.planDiagrams;
     delete t.deps.produce;
     const videos: { preset: string; gif: boolean; titles: string[] }[] = [];
     const fail = { message: "" };
@@ -411,6 +415,7 @@ describe("what the visual checks are told", () => {
       { formats: { carousel: true, infographic: true, diagram: true } },
     );
     delete t.deps.derive;
+    delete t.deps.planDiagrams;
     delete t.deps.produce;
     const png = async (input: any) => {
       mkdirSync(input.outDir, { recursive: true });
@@ -479,6 +484,7 @@ describe("final review fixes", () => {
       { presets: ["shorts-9x16", "carousel-4x5"], formats: { carousel: true, infographic: false, diagram: true } },
     );
     delete t.deps.derive;
+    delete t.deps.planDiagrams;
     delete t.deps.produce;
     const png = (input: any) => {
       mkdirSync(input.outDir, { recursive: true });
@@ -571,6 +577,7 @@ describe("diagram posts and a video per diagram", () => {
       { presets: ["carousel-4x5", "carousel-3x4", "shorts-9x16"], formats: { carousel: true, infographic: false, diagram: true }, pauseAfterCarousel: opts.pause },
     );
     delete t.deps.derive;
+    delete t.deps.planDiagrams;
     delete t.deps.produce;
     const videos: string[] = [];
     t.deps.renderDiagramVideo = async (input) => {
@@ -721,7 +728,11 @@ describe("diagram carousels: final review fixes", () => {
       return [call("write_diagram", { hook: "Evals matter.", answer: "Evals ran in a loop.", answerPassageIds: ids, title: "D2 simpler", nodes: [{ id: "e", label: "Evals", kind: "process", passageIds: ids }, { id: "r", label: "Errors", kind: "output", passageIds: ids }], edges: [{ from: "e", to: "r" }], steps: [{ nodeIds: ["e"], edgeIds: [], caption: "Evals ran in a loop.", passageIds: ids }, { nodeIds: ["r"], edgeIds: [0], caption: "Errors fell.", passageIds: ids }] })];
     };
     // The first revision (and its one retry) is unusable; the retry of the step gets a good one.
-    const t = await setup({ extract_rules: [[call("extract_rules", { pieceOnly: "Simpler.", always: [], settings: {} })]], write_diagram: [[call("write_diagram", {})], [call("write_diagram", {})], good] }, { pauseAfterCarousel: true });
+    // Planned with the script (a good answer), then Continue's revision gets two unusable answers, then the retry a good one.
+    const t = await setup(
+      { plan_diagrams: [[call("plan_diagrams", { diagrams: [{ title: "Loop", focus: "f", afterSlide: 2 }] })]], extract_rules: [[call("extract_rules", { pieceOnly: "Simpler.", always: [], settings: {} })]], write_diagram: [good, [call("write_diagram", {})], [call("write_diagram", {})], good] },
+      { pauseAfterCarousel: true },
+    );
     await t.approve();
     const d1 = (await t.get()).diagrams[0];
     saveDiagrams(t.db, t.id, [d1, { ...d1, n: 2, title: "D2", placeAfter: null }]);
@@ -732,7 +743,7 @@ describe("diagram carousels: final review fixes", () => {
     await whenIdle(t.id);
     const p = await t.get();
     expect(p.state).toBe("review");
-    expect(p.diagrams.map((d: any) => d.title)).toEqual(["Loop", "D2 simpler"]);
+    expect(p.diagrams[1].title).toBe("D2 simpler");
     expect(textOf(reqsFor(t.provider, "write_diagram").at(-1)!)).toContain("Simpler.");
   });
 
@@ -743,5 +754,60 @@ describe("diagram carousels: final review fixes", () => {
     saveDiagrams(t.db, t.id, [{ ...d, steps: [...d.steps, d.steps[0], d.steps[0]] }]);
     const strip = (await t.app.inject({ url: `/api/studio/projects/${t.id}/carousel/carousel-4x5` })).json();
     expect(strip.filter((x: any) => x.kind === "diagram")).toHaveLength(2);
+  });
+});
+
+describe("narration at the Script check-in", () => {
+  const narrated = (title: string) => (req: any) => {
+    const ids = passageIdsIn(req);
+    return [call("write_diagram", {
+      title, hook: "Evals matter.", answer: "Evals ran in a loop.", answerPassageIds: ids, intro: "Why do evals matter? Here is the loop.", outro: "That loop is the whole trick.",
+      nodes: [{ id: "e", label: "Evals", kind: "process", passageIds: ids }, { id: "r", label: "Errors", kind: "output", passageIds: ids }], edges: [{ from: "e", to: "r" }],
+      steps: [{ nodeIds: ["e"], edgeIds: [], caption: "Evals ran in a loop.", passageIds: ids, narration: "We ran the evals in a loop." }, { nodeIds: ["r"], edgeIds: [0], caption: "Errors fell.", passageIds: ids, narration: "And the errors fell." }],
+    })];
+  };
+  async function atScript(extra: Record<string, any[]> = {}) {
+    const t = await setup(
+      { plan_diagrams: [[call("plan_diagrams", { diagrams: [{ title: "Loop", focus: "f", afterSlide: 2 }] })]], write_diagram: [narrated("Loop")], ...extra },
+      { formats: { carousel: true, infographic: false, diagram: true } },
+    );
+    delete t.deps.derive;
+    delete t.deps.planDiagrams;
+    delete t.deps.produce;
+    return t;
+  }
+
+  it("plans the diagrams and their narration with the script, and Approve doesn't plan them again", async () => {
+    const t = await atScript();
+    const p = await t.get();
+    expect(p.state).toBe("script");
+    expect(p.diagrams.map((d: any) => [d.title, d.narration.intro, d.narration.steps])).toEqual([["Loop", "Why do evals matter? Here is the loop.", ["We ran the evals in a loop.", "And the errors fell."]]]);
+    const plans = reqsFor(t.provider, "plan_diagrams").length;
+    await t.approve();
+    expect((await t.get()).state).toBe("review");
+    expect(reqsFor(t.provider, "plan_diagrams")).toHaveLength(plans);
+  });
+
+  it("edits a narration line by hand and keeps it marked as Yujian's", async () => {
+    const t = await atScript();
+    const res = await t.app.inject({ method: "PUT", url: `/api/studio/projects/${t.id}/diagrams/1/narration`, payload: { steps: ["I ran the evals in a loop, every night.", "And the errors fell."] } });
+    expect(res.statusCode).toBe(200);
+    const d = (await t.get()).diagrams[0];
+    expect(d.narration.steps[0]).toBe("I ran the evals in a loop, every night.");
+    expect(d.narration.edited).toEqual([false, true, false, false]);
+    expect((await t.app.inject({ method: "PUT", url: `/api/studio/projects/${t.id}/diagrams/1/narration`, payload: { steps: ["only one"] } })).statusCode).toBe(400);
+  });
+
+  it("a script change marks the diagrams out of date; re-planning plans them again", async () => {
+    const t = await atScript({ write_diagram: [narrated("Loop"), narrated("Loop, again")] });
+    const slides = (await t.get()).slides;
+    const edit = await t.app.inject({ method: "PUT", url: `/api/studio/projects/${t.id}/slides`, payload: { slides: slides.map((s: any) => ({ ...s, n: s.n })) } });
+    expect(edit.statusCode).toBe(200);
+    expect((await t.get()).derivedStale).toBe(true);
+    expect((await t.post("/diagrams/plan")).statusCode).toBe(200);
+    await whenIdle(t.id);
+    const p = await t.get();
+    expect(p).toMatchObject({ state: "script", derivedStale: false });
+    expect(p.diagrams[0].title).toBe("Loop, again");
   });
 });

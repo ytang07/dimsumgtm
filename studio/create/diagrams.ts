@@ -11,7 +11,7 @@ import { traceClaims } from "./trace";
 export const MAX_DIAGRAMS = 5;
 export const MAX_NODES = 12;
 export const STEPS = { min: 2, max: 8 };
-const LIMITS = { label: 6, edgeLabel: 3, caption: 18, hook: 20, answer: 25 };
+const LIMITS = { label: 6, edgeLabel: 3, caption: 18, hook: 20, answer: 25, line: 40, bookend: 35 };
 export const NO_FIGURE_VISION = "Drawn from the figure's description; this model can't see images";
 const FIGURE_WIDTH = 1024;
 
@@ -27,7 +27,9 @@ const DiagramArgs = z.object({
   nodes: z.array(z.object({ id: z.string().trim().min(1), label: words(LIMITS.label), kind: z.enum(NODE_KINDS as [string, ...string[]]), group: z.string().nullish(), passageIds: z.array(z.number().int()).default([]) })).min(2).max(MAX_NODES),
   edges: z.array(z.object({ from: z.string(), to: z.string(), label: words(LIMITS.edgeLabel).nullish() })).default([]),
   groups: z.array(z.object({ id: z.string().trim().min(1), label: z.string().trim().min(1) })).default([]),
-  steps: z.array(z.object({ nodeIds: z.array(z.string()).default([]), edgeIds: z.array(z.number().int()).default([]), caption: words(LIMITS.caption), passageIds: z.array(z.number().int()).default([]) })).min(STEPS.min).max(STEPS.max),
+  steps: z.array(z.object({ nodeIds: z.array(z.string()).default([]), edgeIds: z.array(z.number().int()).default([]), caption: words(LIMITS.caption), passageIds: z.array(z.number().int()).default([]), narration: z.union([words(LIMITS.line), z.literal("")]).default("") })).min(STEPS.min).max(STEPS.max),
+  intro: z.union([words(LIMITS.bookend), z.literal("")]).default(""),
+  outro: z.union([words(LIMITS.bookend), z.literal("")]).default(""),
   hook: words(LIMITS.hook),
   answer: words(LIMITS.answer),
   answerPassageIds: z.array(z.number().int()).default([]),
@@ -94,15 +96,18 @@ const DIAGRAM_TOOL = {
             edgeIds: { type: "array", items: { type: "number" }, description: "Indexes into edges of the arrows drawn in this step." },
             caption: { type: "string", description: `What happens in this step, at most ${LIMITS.caption} words.` },
             passageIds: { type: "array", items: { type: "number" }, description: "Passages P<id> the caption rests on." },
+            narration: { type: "string", description: `What Yujian says over this step, in the first person, spoken English: at most ${LIMITS.line} words. It can say more than the caption.` },
           },
-          required: ["nodeIds", "edgeIds", "caption", "passageIds"],
+          required: ["nodeIds", "edgeIds", "caption", "passageIds", "narration"],
         },
       },
       hook: { type: "string", description: `Why it matters, for the cover of this diagram's own post: at most ${LIMITS.hook} words, in Yujian's voice.` },
       answer: { type: "string", description: `What the diagram shows, for the post's closing slide: at most ${LIMITS.answer} words.` },
       answerPassageIds: { type: "array", items: { type: "number" }, description: "Passages P<id> the answer rests on." },
+      intro: { type: "string", description: `What Yujian says over the title card: why it matters, ending on the one question the diagram answers. At most ${LIMITS.bookend} words.` },
+      outro: { type: "string", description: `What Yujian says over the finished diagram: the answer. At most ${LIMITS.bookend} words.` },
     },
-    required: ["title", "nodes", "edges", "steps", "hook", "answer", "answerPassageIds"],
+    required: ["title", "nodes", "edges", "steps", "hook", "answer", "answerPassageIds", "intro", "outro"],
   },
 };
 
@@ -148,6 +153,7 @@ const SYSTEM = (ctx: ScriptCtx) =>
     `At most ${MAX_NODES} boxes. Labels are at most ${LIMITS.label} words, arrow labels at most ${LIMITS.edgeLabel}, captions at most ${LIMITS.caption}. Every box appears in some step.`,
     "When redrawing a figure, use only the boxes and arrows the figure shows, with its own words for labels. Never add a box the figure or the text doesn't have.",
     "When building a flow from the text, every box and caption must come from the passages; list the passage ids each rests on.",
+    "Each diagram is also narrated in Yujian's voice: an intro over the title card, a spoken line per step, and an outro over the finished diagram. Write them as he would say them aloud, in the first person, plainly; a line can explain more than its caption.",
     "Each diagram is also a post of its own, told in this order: the hook says why it matters, the first step poses one clear question, the steps reveal what the evidence shows, and the answer closes it before anything new is raised.",
     "Yujian's style rules:",
     rulesText(ctx.rules),
@@ -187,7 +193,7 @@ async function writeOne(provider: ModelProvider, ctx: ScriptCtx, plan: { title: 
     answer: d.answer,
     answerClaim: traceClaims([{ text: d.answer, kind: "fact", passageIds: d.answerPassageIds, status: "traced", reason: null, keptAt: null }], d.answer, ctx.passages, null)[0],
     placeAfter: null,
-    narration: { intro: "", steps: d.steps.map(() => ""), outro: "", edited: [false, ...d.steps.map(() => false), false], notes: [] },
+    narration: { intro: d.intro, steps: d.steps.map((st) => st.narration), outro: d.outro, edited: [false, ...d.steps.map(() => false), false], notes: [] },
     voice: null,
     issues: [],
   };
@@ -230,7 +236,7 @@ export async function deriveDiagrams(provider: ModelProvider, ctx: ScriptCtx, sl
   });
   const out: Diagram[] = [];
   for (const [i, plan] of plans.entries()) {
-    const d = await writeOne(provider, ctx, { ...plan, sourceImageId: plan.sourceImageId ?? null }, images, vision, note ? [`Yujian's note: ${note}`] : []);
+    const d = await reviewNarration(provider, ctx, await writeOne(provider, ctx, { ...plan, sourceImageId: plan.sourceImageId ?? null }, images, vision, note ? [`Yujian's note: ${note}`] : []));
     // The strongest diagram (listed first) is built up inside the main carousel, after the slide it explains.
     const after = i === 0 && plan.afterSlide != null && slides.some((sl) => sl.n === plan.afterSlide) ? plan.afterSlide : null;
     out.push({ ...d, n: i + 1, placeAfter: after });
@@ -251,4 +257,84 @@ export async function reviseDiagram(provider: ModelProvider, ctx: ScriptCtx, d: 
   const kept = new Map(d.steps.filter((s) => s.claim.status === "kept").map((s) => [s.caption, s.claim]));
   const answerClaim = d.answerClaim.status === "kept" && d.answerClaim.text === next.answer ? d.answerClaim : next.answerClaim;
   return { ...next, n: d.n, placeAfter: d.placeAfter, answerClaim, steps: next.steps.map((s) => (kept.has(s.caption) ? { ...s, claim: kept.get(s.caption)! } : s)) };
+}
+
+const ReviewArgs = z.object({
+  intro: z.string().trim().default(""),
+  steps: z.array(z.string().trim()).default([]),
+  outro: z.string().trim().default(""),
+  notes: z.array(z.string().trim().min(1)).max(4).default([]),
+});
+
+const REVIEW_TOOL = {
+  name: "review_narration",
+  description: "Return the narration's revised lines (empty where a line should stay as it is) and up to 4 short notes on what you changed and why.",
+  parameters: {
+    type: "object",
+    properties: {
+      intro: { type: "string" },
+      steps: { type: "array", items: { type: "string" }, description: "One entry per step, in order; empty to keep a line." },
+      outro: { type: "string" },
+      notes: { type: "array", items: { type: "string" }, maxItems: 4 },
+    },
+    required: ["intro", "steps", "outro", "notes"],
+  },
+};
+
+// StoryScope (Russell et al., arXiv:2604.03136), adapted from fiction to a spoken explainer: an unvalidated extension, used as a revision checklist.
+const STORYSCOPE = [
+  "You check and revise the narration of one of Yujian's diagram videos using StoryScope's narrative features, adapted from fiction to a spoken explainer.",
+  "First map it privately: the events (what each line says happens), the causal links between them, the question the intro opens, where the answer is revealed, how often Yujian addresses the viewer, and the point of view.",
+  "Then judge these features and revise only where one is weak:",
+  "- Continuity of the main causal chain: each line follows from the one before, so the narration explains how something works instead of listing facts.",
+  "- Curiosity and revelation: the intro raises one clear question about why or how; the steps reveal the evidence; the outro answers it before anything new is raised (Yujian's story order: why it matters, one question, evidence, answer).",
+  "- Recontextualisation: the answer makes the earlier steps read differently, rather than repeating them.",
+  "- Thematic explicitness: the point lands through what the diagram shows; no closing moral or summary sermon.",
+  "- Reader address: speak to the viewer sparingly (\"you\" in the question or the close), not in every line.",
+  "- Perspective: first person, Yujian's voice; spoken, plain English that sounds natural aloud.",
+  "Keep every factual statement exactly as supported by the diagram's captions and the sources; never add a claim. Keep each step's line about that step.",
+  `Lines stay within ${LIMITS.line} words (steps) and ${LIMITS.bookend} words (intro, outro). Leave a line empty to keep it. Never return text for a line marked as Yujian's own.`,
+].join("\n");
+
+/**
+ * The StoryScope pass on a diagram's narration: revised lines replace the ones Yujian hasn't edited, and its notes are kept to show
+ * beside the narration. A failed or empty review keeps the narration as written.
+ */
+export async function reviewNarration(provider: ModelProvider, ctx: ScriptCtx, d: Diagram): Promise<Diagram> {
+  const n = d.narration;
+  const lines = [n.intro, ...n.steps, n.outro];
+  const show = (i: number, label: string, text: string) => `${label}${n.edited[i] ? " (Yujian's own: keep)" : ""}: ${text || "(empty)"}`;
+  const user = [
+    `Diagram: ${d.title}`,
+    `Hook: ${d.hook}`,
+    `Answer: ${d.answer}`,
+    "",
+    show(0, "Intro", n.intro),
+    ...d.steps.map((st, i) => `${show(i + 1, `Step ${i + 1}`, n.steps[i] ?? "")}\n  (caption on screen: ${st.caption})`),
+    show(lines.length - 1, "Outro", n.outro),
+    "",
+    `Sources, for checking facts:\n${ctx.sourceText}`,
+  ].join("\n");
+  let review: z.infer<typeof ReviewArgs>;
+  try {
+    review = await callTool(provider, {
+      system: STORYSCOPE,
+      user,
+      tool: REVIEW_TOOL,
+      maxTokens: 2500,
+      failure: "Couldn't get a usable narration review",
+      parse: (args) => {
+        const r = ReviewArgs.safeParse(args ?? {});
+        if (!r.success) return { ok: false, error: zodProblem(r.error) };
+        if (r.data.steps.length && r.data.steps.length !== d.steps.length) return { ok: false, error: `steps must have ${d.steps.length} entries, one per step` };
+        const tooLong = [r.data.intro, r.data.outro].some((t) => wordCount(t) > LIMITS.bookend) || r.data.steps.some((t) => wordCount(t) > LIMITS.line);
+        return tooLong ? { ok: false, error: "a line is over its word limit" } : { ok: true, value: r.data };
+      },
+    });
+  } catch {
+    return d;
+  }
+  const next = [review.intro, ...d.steps.map((_, i) => review.steps[i] ?? ""), review.outro];
+  const merged = lines.map((old, i) => (n.edited[i] || !next[i] ? old : next[i]));
+  return { ...d, narration: { ...n, intro: merged[0], steps: merged.slice(1, -1), outro: merged.at(-1)!, notes: review.notes } };
 }

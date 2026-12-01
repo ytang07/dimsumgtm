@@ -13,7 +13,7 @@ import { proposeAngles } from "./angles";
 import { buildSourceContext } from "./context";
 import { PRESETS, presetsFor } from "./presets";
 import { makeDecks, rebuildMainPdfs } from "./decks";
-import { deriveFormats, hasSpecs, produceFormats, reviseFromNote } from "./formats";
+import { deriveFormats, hasSpecs, planDiagrams, produceFormats, reviseFromNote } from "./formats";
 import { addUsage, getDiagrams, getOutputFiles, getProject, getSlides, saveDiagrams, saveSlides, setNotePending, setProgress, setStale, setState } from "./projects";
 import type { FitReport, RenderedSlide, RenderInput } from "./render";
 import { CHECK_SOURCE, deterministicIssues, reportOnly, reviewSlides, type Problem } from "./review";
@@ -104,6 +104,11 @@ async function script(deps: StudioDeps, project: Project, opts: StageOpts) {
   const { db } = deps;
   if (!project.chosenAngle) throw new Error("Pick an angle first.");
   saveSlides(db, project.id, await writeScript(trackedProvider(deps, project.id), scriptCtx(db, project, opts.note), project.chosenAngle));
+  // The diagrams and their narration are planned with the script, so Yujian reviews the narration at the same check-in.
+  if (project.formats.diagram) {
+    await planDiagrams(deps, project, null);
+    setStale(db, project.id, false);
+  }
   setState(db, project.id, "script");
   schedulePreviews(deps, project.id);
 }
@@ -246,12 +251,15 @@ async function reviewAll(deps: StudioDeps, provider: ModelProvider, vision: bool
 const wantsMore = (p: Project) => p.formats.infographic || p.formats.diagram;
 
 // Plans the infographic and diagrams from the approved script, then makes them, then opens check-in 3.
-// Plans (and checks) the infographic and diagrams from the approved script.
-async function plan(deps: StudioDeps, projectId: number, note: string | null) {
+// Plans (and checks) the infographic and diagrams from the approved script. On Approve the diagrams reviewed at check-in 2 are kept
+// (still marked out of date if the script changed after them); Update re-plans them.
+async function plan(deps: StudioDeps, projectId: number, note: string | null, replanDiagrams = false) {
   const { db } = deps;
+  const before = getProject(db, projectId)!;
+  const kept = !replanDiagrams && getDiagrams(db, projectId).length > 0;
   setState(db, projectId, "deriving", { progress: PROGRESS.derive });
-  await (deps.derive ?? deriveFormats)(deps, getProject(db, projectId)!, note);
-  setStale(db, projectId, false);
+  await (deps.derive ?? deriveFormats)(deps, getProject(db, projectId)!, note, { replanDiagrams });
+  setStale(db, projectId, kept && before.derivedStale);
 }
 
 // The strongest diagram's post, whose build-up goes inside the main carousel (and into its PDFs).
@@ -264,7 +272,7 @@ async function mainBuildUp(deps: StudioDeps, projectId: number) {
 }
 
 async function deriveThenProduce(deps: StudioDeps, projectId: number, note: string | null) {
-  await plan(deps, projectId, note);
+  await plan(deps, projectId, note, true);
   await mainBuildUp(deps, projectId);
   await produce(deps, projectId);
 }

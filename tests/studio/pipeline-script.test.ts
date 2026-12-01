@@ -38,7 +38,7 @@ async function setup(turns: Turn[]) {
   const model = createModel(db, { name: "M", provider: "anthropic", model: "m" });
   const provider = scriptedProvider(turns);
   // Previews render after the script; these tests don't look at them.
-  const deps = { db, config, providerFor: (): ModelProvider => provider, render: async () => [] };
+  const deps = { db, config, providerFor: (): ModelProvider => provider, render: async () => [], planDiagrams: async () => {} };
   const app = Fastify();
   await app.register(async (a) => studioRoutes(a, deps));
   const { source } = createSource(db, "arxiv", "https://arxiv.org/abs/2401.00001");
