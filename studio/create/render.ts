@@ -24,6 +24,8 @@ export type RenderInput = {
   scale?: number;
   resolveImage: (id: number) => string;
   resolveAsset: (id: number) => string;
+  // More local files to serve to the page (narration audio), by key.
+  files?: Map<string, string>;
 };
 export type RenderedSlide = { n: number; path: string; fit: FitReport };
 export type RenderFn = (input: RenderInput) => Promise<RenderedSlide[]>;
@@ -65,10 +67,11 @@ function collectFiles(input: RenderInput) {
 }
 
 // Starts the file server and the browser, hands `fn` every slide's props, and closes both afterwards.
-async function withSlides<T>(input: RenderInput, fn: (ctx: { serveUrl: string; browser: HeadlessBrowser; props: SlideProps[]; brand: SlideProps["brand"] }) => Promise<T>): Promise<T> {
+async function withSlides<T>(input: RenderInput, fn: (ctx: { serveUrl: string; browser: HeadlessBrowser; props: SlideProps[]; brand: SlideProps["brand"]; url: (key: string) => string }) => Promise<T>): Promise<T> {
   const preset = PRESETS[input.preset];
   mkdirSync(input.outDir, { recursive: true });
   const keys = collectFiles(input);
+  for (const [k, path] of input.files ?? []) keys.files.set(k, path);
   const server = await serveFiles(keys.files);
   const url = (key: string | null | undefined) => (key ? `${server.base}/${key}` : null);
   let browser: HeadlessBrowser | null = null;
@@ -91,7 +94,7 @@ async function withSlides<T>(input: RenderInput, fn: (ctx: { serveUrl: string; b
       isFirst: s.n === 1 || s.layout === "cover",
       isLast: s.layout === "closing",
     }));
-    return await fn({ serveUrl, browser, props, brand });
+    return await fn({ serveUrl, browser, props, brand, url: (key) => `${server.base}/${key}` });
   } finally {
     await browser?.close({ silent: true }).catch(() => {});
     await server.close();
@@ -144,8 +147,8 @@ export const renderInfographic: InfographicFn = (input) =>
   });
 
 export type DiagramInput = Pick<RenderInput, "kit" | "preset" | "outDir" | "resolveAsset"> & { diagrams: Diagram[]; notes: (string | null)[]; motion: Motion };
-export type DiagramVideoResult = { mp4: string; gif: string | null; gifNote: string | null; frames: number };
-export type DiagramVideoFn = (input: DiagramInput & { onProgress?: (share: number) => void; gif: boolean; name?: string }, gifLimit?: number) => Promise<DiagramVideoResult>;
+export type DiagramVideoResult = { mp4: string; gif: string | null; gifNote: string | null; mp3: string | null; frames: number };
+export type DiagramVideoFn = (input: DiagramInput & { onProgress?: (share: number) => void; gif: boolean; mp3?: boolean; name?: string }, gifLimit?: number) => Promise<DiagramVideoResult>;
 export type DiagramDeckInput = Pick<RenderInput, "kit" | "preset" | "outDir" | "resolveAsset"> & { diagram: Diagram; note: string | null; credits: string | null; motion: Motion };
 export type DiagramDeckFn = (input: DiagramDeckInput) => Promise<string[]>;
 export type DiagramStillsFn = (input: DiagramInput) => Promise<string[]>;
@@ -159,9 +162,13 @@ export const GIF_LIMIT = 15 * 1024 * 1024;
 const MP4_SHARE = 0.8;
 
 // The diagrams laid out for this preset's frame, with what the brand needs, as DiagramVideo props.
-async function videoProps(input: DiagramInput, brand: SlideProps["brand"], extra: Pick<DiagramVideoProps, "fps" | "outro" | "still" | "credits">, only?: number[]): Promise<DiagramVideoProps> {
+// The narration lines' audio, served to the page under stable keys.
+const voiceFiles = (diagrams: Diagram[]) => new Map(diagrams.flatMap((d) => (d.voice?.segments ?? []).flatMap((x, i) => (x.file ? [[`voice-${d.n}-${i}${extname(x.file)}`, x.file] as [string, string]] : []))));
+
+async function videoProps(input: DiagramInput, brand: SlideProps["brand"], extra: Pick<DiagramVideoProps, "fps" | "outro" | "still" | "credits">, only?: number[], url?: (key: string) => string): Promise<DiagramVideoProps> {
   const size = { width: PRESETS[input.preset].width, height: PRESETS[input.preset].height };
-  const picked = (only ?? input.diagrams.map((_, i) => i)).map((i) => ({ d: input.diagrams[i], note: input.notes[i] ?? null }));
+  const audio = (d: Diagram) => (url && d.voice ? d.voice.segments.map((x, i) => (x.file ? url(`voice-${d.n}-${i}${extname(x.file)}`) : null)) : null);
+  const picked = (only ?? input.diagrams.map((_, i) => i)).map((i) => ({ d: input.diagrams[i], note: input.notes[i] ?? null, audio: audio(input.diagrams[i]) }));
   const diagrams = await Promise.all(picked.map(async (x) => ({ ...x, laid: await layoutDiagram(x.d, size) })));
   return { diagrams, brand, preset: size, motion: input.motion, ...extra };
 }
@@ -175,15 +182,22 @@ const noFigures = (id: number): string => {
  * (12 fps, 720 px wide; one over the limit is made again at 540 px, then kept with a note).
  */
 export const renderDiagramVideo: DiagramVideoFn = (input, gifLimit = GIF_LIMIT) =>
-  withSlides({ ...input, slides: [], resolveImage: noFigures }, async ({ serveUrl, browser, brand }) => {
+  withSlides({ ...input, slides: [], resolveImage: noFigures, files: voiceFiles(input.diagrams) }, async ({ serveUrl, browser, brand, url }) => {
     const report = (from: number, span: number) => (p: { progress: number }) => input.onProgress?.(from + span * p.progress);
     const media = async (props: DiagramVideoProps) => {
       const inputProps = props as unknown as Record<string, unknown>;
       return { inputProps, composition: await selectComposition({ serveUrl, id: "DiagramVideo", inputProps, puppeteerInstance: browser }) };
     };
     const mp4 = join(input.outDir, `${input.name ?? input.preset}.mp4`);
-    const video = await media(await videoProps(input, brand, { fps: MP4_FPS, outro: true }));
+    const video = await media(await videoProps(input, brand, { fps: MP4_FPS, outro: true }, undefined, url));
     await renderMedia({ ...video, serveUrl, codec: "h264", outputLocation: mp4, puppeteerInstance: browser, onProgress: report(0, input.gif ? MP4_SHARE : 1) });
+    // The narration on its own: the same video's sound, without the outro card.
+    let mp3: string | null = null;
+    if (input.mp3 && input.diagrams.some((d) => d.voice?.segments.some((x) => x.file))) {
+      mp3 = join(input.outDir, `${input.name ?? input.preset}.mp3`);
+      const sound = await media(await videoProps(input, brand, { fps: MP4_FPS, outro: false }, undefined, url));
+      await renderMedia({ ...sound, serveUrl, codec: "mp3", outputLocation: mp3, puppeteerInstance: browser });
+    }
 
     let gif: string | null = null;
     let size = 0;
@@ -204,7 +218,7 @@ export const renderDiagramVideo: DiagramVideoFn = (input, gifLimit = GIF_LIMIT) 
     }
     input.onProgress?.(1);
     const gifNote = gif && size > gifLimit ? `GIF is ${(size / 1024 / 1024).toFixed(1)} MB, over the ${Math.round(gifLimit / 1024 / 1024)} MB target.` : null;
-    return { mp4, gif, gifNote, frames: video.composition.durationInFrames };
+    return { mp4, gif, gifNote, mp3, frames: video.composition.durationInFrames };
   });
 
 // Each diagram finished, as `<preset>-diagram-<n>.png`: for the visual check and check-in 3.

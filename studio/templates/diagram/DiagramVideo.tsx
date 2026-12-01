@@ -1,5 +1,5 @@
 import { Fragment, type CSSProperties } from "react";
-import { AbsoluteFill, Img } from "remotion";
+import { AbsoluteFill, Audio, Img, Sequence } from "remotion";
 import { linearTiming, TransitionSeries } from "@remotion/transitions";
 import { fade } from "@remotion/transitions/fade";
 import { slide as slideIn } from "@remotion/transitions/slide";
@@ -15,7 +15,8 @@ import { DiagramScene, SCENE_TEXT } from "./Diagram";
 import { diagramTiming } from "./timing";
 
 export type DiagramVideoProps = {
-  diagrams: { d: Diagram; laid: Laid; note: string | null }[];
+  // `audio`: a URL per narration line (intro, steps…, outro), or null to stay silent.
+  diagrams: { d: Diagram; laid: Laid; note: string | null; audio?: (string | null)[] | null }[];
   brand: SlideProps["brand"];
   preset: { width: number; height: number };
   motion: Motion;
@@ -32,6 +33,20 @@ export const diagramMetadata = ({ diagrams, motion, fps, outro, preset, still }:
   fps,
   durationInFrames: still ? 1 : diagramTiming(diagrams.map((x) => x.d), motion, fps, outro).total,
 });
+
+// Each narration line starts with its part: the intro with the title card, a step's line with its step, the outro with the hold.
+function Narration({ audio, timing }: { audio: (string | null)[]; timing: ReturnType<typeof diagramTiming>["diagrams"][number] }) {
+  const starts = [0, ...timing.steps.map((_, i) => timing.title + timing.steps.slice(0, i).reduce((a, b) => a + b, 0)), timing.title + timing.steps.reduce((a, b) => a + b, 0)];
+  return (
+    <>
+      {audio.map((src, i) => (src ? (
+        <Sequence key={i} from={starts[i] ?? 0}>
+          <Audio src={src} />
+        </Sequence>
+      ) : null))}
+    </>
+  );
+}
 
 function Outro({ brand, s }: { brand: SlideProps["brand"]; s: number }) {
   const handle = brand.kit.handles.join("  ·  ");
@@ -76,7 +91,10 @@ export function DiagramVideo({ diagrams, brand, preset, motion, fps, outro, stil
           {diagrams.map((x, i) => (
             <Fragment key={x.d.n}>
               {i > 0 ? transition : null}
-              <TransitionSeries.Sequence durationInFrames={timing.diagrams[i].length}>{scene(i)}</TransitionSeries.Sequence>
+              <TransitionSeries.Sequence durationInFrames={timing.diagrams[i].length}>
+                {scene(i)}
+                {x.audio ? <Narration audio={x.audio} timing={timing.diagrams[i]} /> : null}
+              </TransitionSeries.Sequence>
             </Fragment>
           ))}
           {outro ? (

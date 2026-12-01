@@ -3,6 +3,7 @@ import { parseJson, type Db } from "../../server/db/client";
 import type { Config } from "../../server/config";
 import type { ProviderFor } from "../../server/providers/registry";
 import type { DeriveFn, PlanDiagramsFn, ProduceFn } from "../create/formats";
+import type { TtsFn } from "../voice/elevenlabs";
 import type { DiagramDeckFn, DiagramStillsFn, DiagramVideoFn, InfographicFn, RenderFn } from "../create/render";
 import { studioPaths } from "../paths";
 import type { ReadResult, Source, SourceKind } from "../types";
@@ -26,6 +27,7 @@ export interface StudioDeps {
   renderDiagramDeck?: DiagramDeckFn;
   derive?: DeriveFn;
   planDiagrams?: PlanDiagramsFn;
+  tts?: TtsFn;
   produce?: ProduceFn;
 }
 

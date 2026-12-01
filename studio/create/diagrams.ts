@@ -256,7 +256,15 @@ export async function reviseDiagram(provider: ModelProvider, ctx: ScriptCtx, d: 
   // A caption Yujian kept stays kept while its words are unchanged.
   const kept = new Map(d.steps.filter((s) => s.claim.status === "kept").map((s) => [s.caption, s.claim]));
   const answerClaim = d.answerClaim.status === "kept" && d.answerClaim.text === next.answer ? d.answerClaim : next.answerClaim;
-  return { ...next, n: d.n, placeAfter: d.placeAfter, answerClaim, steps: next.steps.map((s) => (kept.has(s.caption) ? { ...s, claim: kept.get(s.caption)! } : s)) };
+  // Lines Yujian wrote himself stay when the steps line up; the voice comes along, so unchanged lines aren't voiced again.
+  const sameShape = next.steps.length === d.steps.length;
+  const old = [d.narration.intro, ...d.narration.steps, d.narration.outro];
+  const fresh = [next.narration.intro, ...next.narration.steps, next.narration.outro];
+  const keep = (i: number) => d.narration.edited[i] && (sameShape || i === 0);
+  const merged = fresh.map((t, i) => (keep(i) ? old[i] : t));
+  const edited = merged.map((_, i) => keep(i));
+  const narration = { ...next.narration, intro: merged[0], steps: merged.slice(1, -1), outro: merged.at(-1)!, edited };
+  return { ...next, n: d.n, placeAfter: d.placeAfter, answerClaim, narration, voice: d.voice, steps: next.steps.map((s) => (kept.has(s.caption) ? { ...s, claim: kept.get(s.caption)! } : s)) };
 }
 
 const ReviewArgs = z.object({

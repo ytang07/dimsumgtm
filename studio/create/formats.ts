@@ -6,6 +6,7 @@ import type { StudioDeps } from "../library/add";
 import { getImages, getSource } from "../library/store";
 import { getBrand, listRules } from "../style/store";
 import type { Diagram, Infographic, Project } from "../types";
+import { VOICE_SKIPPED, voiceDiagrams } from "../voice/narrate";
 import { figureNotes, makeDecks } from "./decks";
 import { deriveDiagrams, reviseDiagram } from "./diagrams";
 import { layoutDiagram } from "./layout";
@@ -95,6 +96,7 @@ export const produceFormats: ProduceFn = async (deps, project) => {
       await makeDecks(deps, project, todo, (n) => setProgress(deps.db, project.id, `Making diagram post ${n} of ${diagrams.length}`));
     }
     const stills = lastStills.get(project.id) ?? (await checkDiagrams(deps, project, "fit"));
+    await narrate(deps, project);
     lastStills.delete(project.id);
     await makeDiagramVideo(deps, project, stills);
   }
@@ -155,6 +157,16 @@ export async function checkDiagrams(deps: StudioDeps, project: Project, review: 
 }
 
 /**
+ * Voices the narration (diagrams `ns`, or all), or notes on every diagram why the videos stay silent. A note from an earlier run goes.
+ */
+export async function narrate(deps: StudioDeps, project: Project, ns?: number[]): Promise<void> {
+  setProgress(deps.db, project.id, "Voicing the narration");
+  const why = await voiceDiagrams(deps, project, ns);
+  const ds = getDiagrams(deps.db, project.id);
+  saveDiagrams(deps.db, project.id, ds.map((d) => (ns && !ns.includes(d.n) ? d : { ...d, issues: [...d.issues.filter((x) => !x.startsWith(VOICE_SKIPPED)), ...(why ? [why] : [])] })));
+}
+
+/**
  * Renders a video per diagram at every diagram size (`<preset>-diagram-<n>.mp4`), and a GIF per diagram at the first feed size
  * (4:5 or 3:4), then swaps them and the diagrams' stills in for those diagrams' old files. `only` limits it to some diagrams (a redo);
  * a full run also drops the earlier combined video. Nothing changes if a render fails.
@@ -172,14 +184,14 @@ export async function makeDiagramVideo(deps: StudioDeps, project: Project, still
   rmSync(staging, { recursive: true, force: true });
   mkdirSync(staging, { recursive: true });
   try {
-    const made: { n: number; preset: (typeof presets)[number]; mp4: string; gif: string | null; gifNote: string | null }[] = [];
+    const made: { n: number; preset: (typeof presets)[number]; mp4: string; gif: string | null; gifNote: string | null; mp3: string | null }[] = [];
     const total = diagrams.length * presets.length;
     let done = 0;
     let shown = -1;
     for (const [i, d] of diagrams.entries()) {
       for (const preset of presets) {
         const r = await render({
-          diagrams: [d], notes: [notes[i]], kit, preset, outDir: staging, motion: getBrand(db).settings.motion, ...resolvers(db), gif: preset === gifAt, name: `${preset}-diagram-${d.n}`,
+          diagrams: [d], notes: [notes[i]], kit, preset, outDir: staging, motion: getBrand(db).settings.motion, ...resolvers(db), gif: preset === gifAt, mp3: preset === presets[0], name: `${preset}-diagram-${d.n}`,
           onProgress: (share) => {
             const pct = Math.floor(((done + share) / total) * 100);
             if (pct >= shown + 5) setProgress(db, project.id, `Making the videos (${(shown = pct)}%)`);
@@ -202,12 +214,13 @@ export async function makeDiagramVideo(deps: StudioDeps, project: Project, still
       ...made.flatMap((m) => [
         { preset: m.preset, kind: "mp4", format: "diagram", diagramN: m.n, path: move(m.mp4) },
         ...(m.gif ? [{ preset: m.preset, kind: "gif", format: "diagram", diagramN: m.n, path: move(m.gif), note: m.gifNote }] : []),
+        ...(m.mp3 ? [{ preset: m.preset, kind: "mp3", format: "diagram", diagramN: m.n, path: move(m.mp3) }] : []),
       ]),
       ...diagrams.flatMap((d) => (stillFor.get(d.n) ? [{ preset: presets[0], kind: "diagram-still", format: "diagram", diagramN: d.n, path: move(stillFor.get(d.n)!) }] : [])),
     ];
     const ns = diagrams.map((d) => d.n);
     // A full run replaces every video, still and old combined video; a redo only its diagrams'.
-    replaceOutputs(db, project.id, ["mp4", "gif", "diagram-still"], rows, only ? (o) => o.diagramN != null && ns.includes(o.diagramN) : undefined);
+    replaceOutputs(db, project.id, ["mp4", "gif", "mp3", "diagram-still"], rows, only ? (o) => o.diagramN != null && ns.includes(o.diagramN) : undefined);
     setProgress(db, project.id, null);
   } finally {
     rmSync(staging, { recursive: true, force: true });

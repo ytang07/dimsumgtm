@@ -9,6 +9,7 @@ import { describe, expect, it } from "vitest";
 import { loadConfig } from "../../server/config";
 import { openDb } from "../../server/db/client";
 import { MIGRATIONS } from "../../server/db/schema";
+import { saveBrand } from "../../studio/style/store";
 import { getInfographic, getProject, recoverStudio, saveDiagrams, setState } from "../../studio/create/projects";
 import { whenIdle } from "../../studio/create/runner";
 import { studioRoutes } from "../../studio/routes";
@@ -302,7 +303,7 @@ describe("making the diagram video", () => {
       const gif = input.gif ? join(input.outDir, `${input.preset}.gif`) : null;
       if (gif) writeFileSync(gif, "GIF89a");
       input.onProgress?.(1);
-      return { mp4, gif, gifNote: null, frames: 100 };
+      return { mp4, gif, gifNote: null, mp3: null, frames: 100 };
     };
     t.deps.renderDiagramStills = async (input) => {
       mkdirSync(input.outDir, { recursive: true });
@@ -425,7 +426,7 @@ describe("what the visual checks are told", () => {
     };
     t.deps.renderInfographic = async (input) => ({ path: await png(input), fit: { overflow: [], shrunk: [], figureTooSmall: false, contentShare: 0.8 } });
     t.deps.renderDiagramStills = async (input) => [await png(input)];
-    t.deps.renderDiagramVideo = async (input) => ({ mp4: await png(input), gif: null, gifNote: null, frames: 1 });
+    t.deps.renderDiagramVideo = async (input) => ({ mp4: await png(input), gif: null, gifNote: null, mp3: null, frames: 1 });
     await t.approve();
     for (const tool of ["review_slides", "review_infographic", "review_diagrams"]) {
       const sys = reqsFor(t.provider, tool)[0]?.system ?? "";
@@ -493,7 +494,7 @@ describe("final review fixes", () => {
       return p;
     };
     t.deps.renderDiagramStills = async (input) => input.diagrams.map(() => png(input));
-    t.deps.renderDiagramVideo = async (input) => ({ mp4: png(input), gif: null, gifNote: null, frames: 1 });
+    t.deps.renderDiagramVideo = async (input) => ({ mp4: png(input), gif: null, gifNote: null, mp3: null, frames: 1 });
     await t.approve();
     expect((await t.get()).diagrams[0].issues).toContain("Diagram too dense at 4:5 · Instagram, LinkedIn");
     expect(reqsFor(t.provider, "write_diagram").length).toBeGreaterThan(1);
@@ -587,7 +588,7 @@ describe("diagram posts and a video per diagram", () => {
       writeFileSync(mp4, "mp4");
       const gif = input.gif ? join(input.outDir, `${input.name}.gif`) : null;
       if (gif) writeFileSync(gif, "GIF89a");
-      return { mp4, gif, gifNote: null, frames: 1 };
+      return { mp4, gif, gifNote: null, mp3: null, frames: 1 };
     };
     return { ...t, videos };
   }
@@ -784,7 +785,8 @@ describe("narration at the Script check-in", () => {
     expect(p.diagrams.map((d: any) => [d.title, d.narration.intro, d.narration.steps])).toEqual([["Loop", "Why do evals matter? Here is the loop.", ["We ran the evals in a loop.", "And the errors fell."]]]);
     const plans = reqsFor(t.provider, "plan_diagrams").length;
     await t.approve();
-    expect((await t.get()).state).toBe("review");
+    const after = await t.get();
+    expect([after.state, after.error]).toEqual(["review", null]);
     expect(reqsFor(t.provider, "plan_diagrams")).toHaveLength(plans);
   });
 
@@ -809,5 +811,67 @@ describe("narration at the Script check-in", () => {
     const p = await t.get();
     expect(p).toMatchObject({ state: "script", derivedStale: false });
     expect(p.diagrams[0].title).toBe("Loop, again");
+  });
+});
+
+describe("voicing the diagram videos", () => {
+  const narrated = (title: string, line2 = "And the errors fell.") => (req: any) => {
+    const ids = passageIdsIn(req);
+    return [call("write_diagram", {
+      title, hook: "Evals matter.", answer: "Evals ran in a loop.", answerPassageIds: ids, intro: "Why do evals matter?", outro: "That loop is the trick.",
+      nodes: [{ id: "e", label: "Evals", kind: "process", passageIds: ids }, { id: "r", label: "Errors", kind: "output", passageIds: ids }], edges: [{ from: "e", to: "r" }],
+      steps: [{ nodeIds: ["e"], edgeIds: [], caption: "Evals ran in a loop.", passageIds: ids, narration: "We ran the evals in a loop." }, { nodeIds: ["r"], edgeIds: [0], caption: "Errors fell.", passageIds: ids, narration: line2 }],
+    })];
+  };
+  async function voiced(extra: Record<string, any[]> = {}) {
+    const t = await setup(
+      { plan_diagrams: [[call("plan_diagrams", { diagrams: [{ title: "Loop", focus: "f", afterSlide: 2 }] })]], write_diagram: [narrated("Loop")], ...extra },
+      { presets: ["carousel-4x5", "shorts-9x16"], formats: { carousel: true, infographic: false, diagram: true } },
+    );
+    delete t.deps.derive;
+    delete t.deps.produce;
+    return t;
+  }
+
+  it("voices the reviewed narration on Approve and narrates every video, with an MP3 per diagram", async () => {
+    const t = await voiced();
+    expect(t.formats.voiced).toEqual([]); // nothing is voiced before Approve
+    await t.approve();
+    const p = await t.get();
+    expect([p.state, p.error]).toEqual(["review", null]);
+    expect(t.formats.voiced).toEqual(["Why do evals matter?", "We ran the evals in a loop.", "And the errors fell.", "That loop is the trick."]);
+    expect(t.formats.videos.map((v) => [v.name, v.voiced])).toEqual([["carousel-4x5-diagram-1", [4]], ["shorts-9x16-diagram-1", [4]]]);
+    expect(p.outputs.filter((o: any) => o.kind === "mp3").map((o: any) => [o.preset, o.diagramN])).toEqual([["carousel-4x5", 1]]);
+    expect(p.voiceChars).toBe(20 + 27 + 20 + 23);
+    expect((await t.app.inject({ url: `/api/studio/projects/${t.id}/outputs/${p.outputs.find((o: any) => o.kind === "mp3").id}` })).headers["content-type"]).toBe("audio/mpeg");
+  });
+
+  it("an edited line is what gets voiced", async () => {
+    const t = await voiced();
+    await t.app.inject({ method: "PUT", url: `/api/studio/projects/${t.id}/diagrams/1/narration`, payload: { outro: "So I keep that loop running every night." } });
+    await t.approve();
+    expect(t.formats.voiced.at(-1)).toBe("So I keep that loop running every night.");
+  });
+
+  it("stays silent with voicing off, and says so on the diagram", async () => {
+    const t = await voiced();
+    saveBrand(t.db, { settings: { voice: { enabled: false } } });
+    await t.approve();
+    const p = await t.get();
+    expect(t.formats.voiced).toEqual([]);
+    expect(p.diagrams[0].issues).toContain("Voiceover skipped: voicing is off in the style guide");
+    expect(p.outputs.filter((o: any) => o.kind === "mp3")).toEqual([]);
+  });
+
+  it("a diagram redo voices only its lines that changed", async () => {
+    const t = await voiced({
+      write_diagram: [narrated("Loop"), narrated("Loop", "And the errors fell, a lot.")],
+      extract_rules: [[call("extract_rules", { pieceOnly: "Stronger close.", always: [], settings: {} })]],
+    });
+    await t.approve();
+    const before = t.formats.voiced.length;
+    await t.post("/diagrams/1/redo", { comment: "Stronger close." });
+    await whenIdle(t.id);
+    expect(t.formats.voiced.slice(before)).toEqual(["And the errors fell, a lot."]);
   });
 });

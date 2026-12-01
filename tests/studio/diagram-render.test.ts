@@ -1,7 +1,8 @@
 import { postFields } from "../helpers/diagram";
+import { execFileSync } from "node:child_process";
 import { mkdirSync, openSync, readSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import sharp from "sharp";
 import { openBrowser, renderStill, selectComposition } from "@remotion/renderer";
 import { beforeAll, describe, expect, it } from "vitest";
@@ -135,6 +136,25 @@ describe("rendering diagrams", () => {
     };
     expect([await drawn(paths[1], "q"), await drawn(paths[1], "t"), await drawn(paths[1], "a"), await drawn(paths[1], "o")]).toEqual([true, true, false, false]);
     expect([await drawn(paths[2], "a"), await drawn(paths[2], "o")]).toEqual([true, true]);
+  }, 300_000);
+
+  it("narrates the video and writes the narration MP3 when the diagram is voiced", async () => {
+    const ffmpeg = join(process.cwd(), "node_modules/@remotion/compositor-darwin-arm64/ffmpeg");
+    const ffprobe = join(process.cwd(), "node_modules/@remotion/compositor-darwin-arm64/ffprobe");
+    const env = { ...process.env, DYLD_LIBRARY_PATH: dirname(ffmpeg) };
+    const tone = (name: string, seconds: number) => {
+      const p = join(outDir, name);
+      execFileSync(ffmpeg, ["-v", "error", "-y", "-f", "lavfi", "-i", `sine=frequency=440:duration=${seconds}`, "-ac", "1", p], { env });
+      return p;
+    };
+    const segments = [tone("intro.mp3", 1.5), tone("s1.mp3", 1), tone("s2.mp3", 1), tone("outro.mp3", 1)].map((file, i) => ({ text: `line ${i}`, file, seconds: [1.5, 1, 1, 1][i] }));
+    const voicedLoop = { ...loop, voice: { voiceId: "v", modelId: "m", segments } };
+    const r = await renderDiagramVideo({ diagrams: [voicedLoop], notes: [null], kit: DEFAULT_KIT, preset: "carousel-4x5", outDir: join(outDir, "voiced"), motion: fast, resolveAsset: noAssets, gif: false, mp3: true, name: "voiced" });
+    const streams = execFileSync(ffprobe, ["-v", "error", "-show_entries", "stream=codec_type", "-of", "csv=p=0", r.mp4], { env }).toString().trim().split("\n");
+    expect(streams).toContain("audio");
+    expect(r.mp3).toBe(join(outDir, "voiced", "voiced.mp3"));
+    const secs = Number(execFileSync(ffprobe, ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", r.mp3!], { env }).toString());
+    expect(secs).toBeGreaterThan(4);
   }, 300_000);
 
   it("keeps a GIF that's still too big after the smaller size, with a note", async () => {

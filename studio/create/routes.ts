@@ -13,7 +13,7 @@ import { getModel } from "../../server/providers/registry";
 import { getImages } from "../library/store";
 import { reviseDiagram } from "./diagrams";
 import { mainSequence, makeDecks } from "./decks";
-import { checkDiagrams, hasSpecs, makeDiagramVideo, makeInfographic, planDiagrams } from "./formats";
+import { checkDiagrams, hasSpecs, makeDiagramVideo, makeInfographic, narrate, planDiagrams } from "./formats";
 import { reviseInfographic } from "./infographic";
 import { BusyError, exclusive, isBusy, redoSlide, runStage, schedulePreviews, scriptCtx, trackedProvider, type Stage, type StageOpts } from "./runner";
 import { carryKept, reviseSlides, SlidesInput, toSlides, withCredits } from "./script";
@@ -407,6 +407,7 @@ export async function projectRoutes(app: FastifyInstance, deps: StudioDeps) {
       try {
         const fresh = getProject(db, project.id)!;
         const stills = await checkDiagrams(deps, fresh, "fit");
+        await narrate(deps, fresh, [n]);
         // Its post (and, for the strongest diagram, the carousel's build-up and PDFs), then its videos.
         if (fresh.formats.carousel) await makeDecks(deps, fresh, [n]);
         await makeDiagramVideo(deps, fresh, stills, [n]);

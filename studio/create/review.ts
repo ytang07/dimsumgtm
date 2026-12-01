@@ -23,7 +23,7 @@ export const NO_VISION = `${SKIPPED}this model can't see images`;
 // What "colors outside the brand" doesn't cover: the themes mix tints of the brand colors, and photos and figures keep their own colors.
 const COLOR_NOTE = "Tints of the brand colors (lighter or darker mixes) are part of the brand. Never flag the colors of photos, the headshot, the logo or a source figure.";
 
-export const reportOnly = (issue: string) => issue === NO_LOGO || issue === NO_HEADSHOT || issue === NO_FIGURE_VISION || issue.startsWith(SKIPPED);
+export const reportOnly = (issue: string) => issue === NO_LOGO || issue === NO_HEADSHOT || issue === NO_FIGURE_VISION || issue.startsWith(SKIPPED) || issue.startsWith("Voiceover skipped: ");
 const skipped = (err: unknown): string => {
   const why = ((err as Error)?.message || String(err)).split("\n")[0].trim();
   return SKIPPED + (why.length > 120 ? `${why.slice(0, 117)}…` : why || "the model gave no answer");

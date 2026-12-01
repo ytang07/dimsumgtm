@@ -83,12 +83,15 @@ export function stubRender(fit: FitFn = () => NO_FIT) {
 
 export async function setup(queues: Record<string, Reply[]>, opts: { fit?: FitFn; presets?: PresetId[]; vision?: boolean; formats?: Record<string, boolean>; pauseAfterCarousel?: boolean } = {}) {
   const db = tempDb();
-  const config = loadConfig({ AGENT_HUB_HOME: mkdtempSync(join(tmpdir(), "ah-")) });
+  // A fake ElevenLabs key in its own env file: tests never see the repo's real one.
+  const home = mkdtempSync(join(tmpdir(), "ah-"));
+  writeFileSync(join(home, ".env.local"), "ELEVENLABS_API_KEY=test-key\n");
+  const config = loadConfig({ AGENT_HUB_HOME: home, AGENT_HUB_ENV_FILE: join(home, ".env.local") });
   const model = createModel(db, { name: "M", provider: "anthropic", model: "m", ...(opts.vision === false && { caps: { tools: true, vision: false, computerUse: false } }) });
   const provider = router({ propose_angles: [[call("propose_angles", { angles: ANGLES })]], write_script: [(req) => [call("write_script", { slides: raw(passageIdsIn(req)) })]], ...queues });
   const stub = stubRender(opts.fit);
   // The infographic and diagram steps are recorded, not run: their own tests cover them.
-  const formats = { derives: [] as { n: number; note: string | null }[], produces: 0, fail: { derive: "", produce: "" }, decks: [] as { n: number; preset: string }[], placeAfter: 2 as number | null, plans: 0 };
+  const formats = { derives: [] as { n: number; note: string | null }[], produces: 0, fail: { derive: "", produce: "" }, decks: [] as { n: number; preset: string }[], placeAfter: 2 as number | null, plans: 0, voiced: [] as string[], videos: [] as { name: string; voiced: number[] }[] };
   const deps: StudioDeps = {
     db, config, providerFor: (): ModelProvider => provider, render: stub.render,
     derive: async (_d, project, note) => {
@@ -96,6 +99,22 @@ export async function setup(queues: Record<string, Reply[]>, opts: { fit?: FitFn
       if (formats.fail.derive) throw new Error(formats.fail.derive);
       const step = (caption: string) => ({ nodeIds: [], edgeIds: [], caption, claim: { ...postFields.answerClaim, text: caption } });
       saveDiagrams(db, project.id, [{ ...postFields, n: 1, title: "Loop", sourceImageId: null, nodes: [], edges: [], groups: [], steps: [step("One."), step("Two.")], placeAfter: formats.placeAfter, issues: [] }]);
+    },
+    // Videos are stand-in files; their inputs are recorded.
+    renderDiagramVideo: async (input) => {
+      formats.videos.push({ name: input.name ?? input.preset, voiced: input.diagrams.map((d) => d.voice?.segments.filter((x) => x.file).length ?? 0) });
+      mkdirSync(input.outDir, { recursive: true });
+      const out = (ext: string) => {
+        const p = join(input.outDir, `${input.name ?? input.preset}.${ext}`);
+        writeFileSync(p, ext);
+        return p;
+      };
+      return { mp4: out("mp4"), gif: input.gif ? out("gif") : null, gifNote: null, mp3: input.mp3 && input.diagrams.some((d) => d.voice) ? out("mp3") : null, frames: 1 };
+    },
+    // The voice is recorded, never real.
+    tts: async (text) => {
+      formats.voiced.push(text);
+      return { mp3: Buffer.from(`mp3:${text}`), seconds: 1 + text.length / 20 };
     },
     // Planning at the Script check-in is recorded too, saving the same stand-in diagram — unless the test scripted the planner's answers.
     planDiagrams: queues.plan_diagrams || queues.write_diagram ? undefined : async (_d, project) => {
