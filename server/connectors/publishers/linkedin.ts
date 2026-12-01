@@ -1,6 +1,6 @@
 import type { Locator, Page } from "playwright-core";
 import { PostAbort, type Publisher } from "../define";
-import { absolute, checkCaption, CONFIRM_MS, normalize, pasteText, settle, UPLOAD_MS, VIDEO_MS, waitForCount, type PosterOptions } from "./common";
+import { absolute, checkCaption, CONFIRM_MS, normalize, typeText, settle, UPLOAD_MS, VIDEO_MS, waitForCount, type PosterOptions } from "./common";
 
 async function openComposer(page: Page, base: string, query = "") {
   await page.goto(`${base}/feed/${query}`, { waitUntil: "domcontentloaded", timeout: 30_000 });
@@ -103,7 +103,7 @@ export function linkedinPublisher(opts: PosterOptions = {}): Publisher {
         if (shown < 1) throw new PostAbort("LinkedIn didn't show the uploaded media.");
       }
 
-      await pasteText(page, box, ctx.caption);
+      await typeText(page, box, ctx.caption, opts.pace);
       await checkCaption(box, ctx.caption);
 
       const post = page.getByRole("button", { name: "Post", exact: true }).first();

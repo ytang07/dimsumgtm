@@ -7,6 +7,8 @@ export interface PosterOptions {
   query?: string;
   // How long to wait for the site's "posted" confirmation.
   confirmMs?: number;
+  // The gap before each key while typing the caption (tests use no gap).
+  pace?: Pace;
 }
 
 export const UPLOAD_MS = 2 * 60_000;
@@ -23,13 +25,48 @@ export async function settle(page: Page, ms = 1500) {
   await page.waitForTimeout(ms);
 }
 
-// Types the caption line by line (Enter between lines) without the clipboard.
-export async function pasteText(page: Page, box: Locator, text: string) {
-  await box.click();
+// The keys to press for a caption, one character (or Enter) at a time. A line that ends in a #hashtag or @mention gets a
+// space before Enter, so the site's suggestion list closes instead of Enter picking a suggestion. The caption's last line
+// gets none: nothing presses Enter after it, and a trailing space would be posted.
+export function keystrokes(text: string): string[] {
+  const keys: string[] = [];
   const lines = text.replace(/\r\n/g, "\n").split("\n");
-  for (let i = 0; i < lines.length; i++) {
-    if (lines[i]) await page.keyboard.insertText(lines[i]);
-    if (i < lines.length - 1) await page.keyboard.press("Enter");
+  lines.forEach((line, i) => {
+    keys.push(...line);
+    const last = i === lines.length - 1;
+    if (!last && /(^|\s)[#@][^\s#@]+$/.test(line)) keys.push(" ");
+    if (!last) keys.push("Enter");
+  });
+  return keys;
+}
+
+// A person's typing rhythm: a varied gap between keys, longer after words and sentences, now and then a pause to think.
+// `scale` shrinks the gaps for long captions so they don't take minutes.
+export function humanDelay(prev: string | undefined, key: string, scale = 1, rand = Math.random): number {
+  let ms = 45 + rand() * 90;
+  if (prev === " ") ms += rand() * 60;
+  if (prev && /[.!?:]/.test(prev)) ms += 150 + rand() * 250;
+  if (key === "Enter" || prev === "Enter") ms += 200 + rand() * 300;
+  if (rand() < 0.03) ms += 300 + rand() * 600;
+  return Math.round(ms * scale);
+}
+
+export type Pace = (prev: string | undefined, key: string, scale: number) => number;
+const AVERAGE_MS = 110;
+const MAX_TYPING_MS = 90_000;
+
+// Types the caption key by key at a person's pace, without the clipboard.
+export async function typeText(page: Page, box: Locator, text: string, pace: Pace = humanDelay) {
+  await box.click();
+  const keys = keystrokes(text);
+  const scale = Math.min(1, MAX_TYPING_MS / Math.max(1, keys.length * AVERAGE_MS));
+  let prev: string | undefined;
+  for (const key of keys) {
+    const ms = pace(prev, key, scale);
+    if (ms > 0) await page.waitForTimeout(ms);
+    if (key === "Enter") await page.keyboard.press("Enter");
+    else await page.keyboard.type(key);
+    prev = key;
   }
 }
 

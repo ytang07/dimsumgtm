@@ -1,5 +1,5 @@
 import { PostAbort, type Publisher } from "../define";
-import { absolute, checkCaption, CONFIRM_MS, pasteText, settle, UPLOAD_MS, VIDEO_MS, waitForCount, type PosterOptions } from "./common";
+import { absolute, checkCaption, CONFIRM_MS, typeText, settle, UPLOAD_MS, VIDEO_MS, waitForCount, type PosterOptions } from "./common";
 
 const SEL = {
   box: '[data-testid="tweetTextarea_0"]',
@@ -37,7 +37,7 @@ export function xPublisher(opts: PosterOptions = {}): Publisher {
         if (found !== ctx.media.length) throw new PostAbort(`Expected ${ctx.media.length} images in the composer, found ${found}.`);
       }
 
-      await pasteText(page, box, ctx.caption);
+      await typeText(page, box, ctx.caption, opts.pace);
       await checkCaption(box, ctx.caption);
 
       const post = page.locator(SEL.post).first();

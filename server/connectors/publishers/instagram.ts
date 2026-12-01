@@ -1,6 +1,6 @@
 import { captionFromOgTitle } from "../instagram-caption";
 import { PostAbort, type Publisher } from "../define";
-import { checkCaption, CONFIRM_MS, pasteText, sameText, settle, UPLOAD_MS, VIDEO_MS, type PosterOptions } from "./common";
+import { checkCaption, CONFIRM_MS, typeText, sameText, settle, UPLOAD_MS, VIDEO_MS, type PosterOptions } from "./common";
 
 const POST_LINK = /\/(?:p|reel)\/([\w-]+)\/?/;
 
@@ -56,7 +56,7 @@ export function instagramPublisher(opts: PosterOptions = {}): Publisher {
       const items = Math.max(shown.dots, 1);
       if (items !== ctx.media.length) throw new PostAbort(`Expected ${ctx.media.length} items in the post, Instagram shows ${items}.`);
 
-      await pasteText(page, box, ctx.caption);
+      await typeText(page, box, ctx.caption, opts.pace);
       await checkCaption(box, ctx.caption);
 
       const share = page.getByRole("button", { name: "Share", exact: true }).first();
