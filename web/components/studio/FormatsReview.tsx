@@ -265,7 +265,7 @@ export function FormatsReview(props: Props) {
               {videos.map((o) => (
                 <figure key={o.id}>
                   {o.kind === "mp4" ? <video src={fileUrl(project, o)} controls loop muted playsInline preload="metadata" aria-label={`Video, ${PRESET_LABELS[o.preset]}`} /> : <img src={fileUrl(project, o)} alt="GIF of the first diagram" loading="lazy" />}
-                  <figcaption className="row"><strong>{o.kind === "mp4" ? PRESET_LABELS[o.preset] : "GIF"}</strong><a href={fileUrl(project, o)} download>Download</a></figcaption>
+                  <figcaption className="row"><strong>{o.kind === "mp4" ? PRESET_LABELS[o.preset] : "GIF"}</strong><a href={fileUrl(project, o)} download>Download</a>{o.kind === "mp4" && <PublishButton projectId={project.id} outputIds={[o.id]} disabled={project.busy} />}</figcaption>
                   {o.note && <p className="problem">{o.note}</p>}
                 </figure>
               ))}

@@ -1,4 +1,4 @@
-import { createReadStream, existsSync, readFileSync, statSync } from "node:fs";
+import { createReadStream, existsSync, readFileSync, rmSync, statSync } from "node:fs";
 import { basename } from "node:path";
 import { zipSync, type Zippable } from "fflate";
 import type { FastifyInstance, FastifyReply } from "fastify";
@@ -16,7 +16,7 @@ import { mainSequence, makeDecks } from "./decks";
 import { checkDiagrams, hasSpecs, makeDiagramVideo, makeInfographic, narrate, planDiagrams } from "./formats";
 import { reviseInfographic } from "./infographic";
 import { draftFromOutputs } from "./publish";
-import { BusyError, PLAN_FAILED, exclusive, isBusy, redoSlide, runStage, schedulePreviews, scriptCtx, trackedProvider, type Stage, type StageOpts } from "./runner";
+import { BusyError, PLAN_FAILED, exclusive, isBusy, projectDir, redoSlide, runStage, schedulePreviews, scriptCtx, trackedProvider, type Stage, type StageOpts } from "./runner";
 import { carryKept, reviseSlides, SlidesInput, toSlides, withCredits } from "./script";
 import { zodProblem } from "./tool";
 import { checkSlides, headingOf } from "./trace";
@@ -491,6 +491,16 @@ export async function projectRoutes(app: FastifyInstance, deps: StudioDeps) {
       .header("content-range", `bytes ${start}-${end}/${size}`)
       .header("content-length", end - start + 1)
       .send(createReadStream(out.path, { start, end }));
+  });
+
+  // Deletes the project, its records and its rendered files. Drafts made from it keep their own copies of the media.
+  app.delete<{ Params: { id: string } }>("/api/studio/projects/:id", async (req, reply) => {
+    const project = getProject(db, Number(req.params.id));
+    if (!project) return reply.code(404).send({ error: "Not found" });
+    if (isBusy(project.id)) return reply.code(409).send({ error: "This project is working on a step. Delete it when that's done." });
+    db.prepare("delete from studio_projects where id = ? and user_id = 'local'").run(project.id);
+    rmSync(projectDir(deps, project.id), { recursive: true, force: true });
+    return reply.code(204).send();
   });
 
   // Publish: the picked files become an unapproved draft, opened in the draft editor to pick accounts, times and approve.

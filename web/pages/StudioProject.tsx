@@ -32,6 +32,7 @@ export function StudioProject({ id }: { id: number }) {
   const [sources, setSources] = useState<SourceDetail[]>([]);
   const [savedRules, setSavedRules] = useState<Rule[]>([]);
   const [retrying, setRetrying] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
   const models = useApi<Model[]>("/api/models");
   const latest = useRef<ProjectDetail | null>(null);
   // When an edit here last changed the script, so new previews are on their way.
@@ -157,7 +158,28 @@ export function StudioProject({ id }: { id: number }) {
   return (
     <>
       <p className="crumb"><a href="#/studio">← Projects</a></p>
-      <PageHead title={data.title} />
+      <PageHead
+        title={data.title}
+        actions={
+          <button
+            type="button"
+            className="quiet danger"
+            disabled={data.busy || WORKING_STATES.includes(data.state)}
+            onClick={async () => {
+              if (!confirm(`Delete "${data.title}" and all its rendered files? Drafts you made from it stay. This can't be undone.`)) return;
+              try {
+                await api.del(`/api/studio/projects/${data.id}`);
+                go("studio");
+              } catch (e) {
+                setDeleteError((e as Error).message);
+              }
+            }}
+          >
+            Delete project
+          </button>
+        }
+      />
+      <ErrorNote error={deleteError} />
       <section className="project-head stack">
         <div className="row">
           <span className="faint">Sources</span>
