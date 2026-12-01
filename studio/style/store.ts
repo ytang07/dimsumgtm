@@ -1,9 +1,9 @@
 import { z } from "zod";
 import { json, now, parseJson, type Db } from "../../server/db/client";
 import type { PresetId } from "../types";
-import { DEFAULT_MOTION, MOTION_ENTRANCES, MOTION_SPEEDS, MOTION_TRANSITIONS, type Motion } from "./motion";
+import { DEFAULT_MOTION, DEFAULT_VOICE, MOTION_ENTRANCES, MOTION_SPEEDS, MOTION_TRANSITIONS, type Motion, type VoiceSettings } from "./motion";
 
-export { DEFAULT_MOTION, MOTION_ENTRANCES, MOTION_SPEEDS, MOTION_TRANSITIONS, type Motion };
+export { DEFAULT_MOTION, DEFAULT_VOICE, MOTION_ENTRANCES, MOTION_SPEEDS, MOTION_TRANSITIONS, type Motion, type VoiceSettings };
 
 export type ColorRole = "primary" | "accent" | "surface" | "text" | "muted";
 export type FontChoice = { builtin: "Inter" | "Poppins" | "Space Grotesk" | "DM Serif Display" | "Source Serif 4" } | { assetId: number };
@@ -19,7 +19,7 @@ export interface BrandKit {
   placement: { logo: "cover-closing" | "all" | "none"; headshot: "cover-closing" | "none"; handle: "cover-closing" | "all" };
   colorsSampled: boolean;
 }
-export interface StudioSettings { maxWordsPerSlide: number; slideCount: { min: number; max: number }; defaultPresets: PresetId[]; motion: Motion }
+export interface StudioSettings { maxWordsPerSlide: number; slideCount: { min: number; max: number }; defaultPresets: PresetId[]; motion: Motion; voice: VoiceSettings }
 export interface Rule { id: number; text: string; status: "active" | "replaced" | "deleted"; replacedBy: number | null; projectId: number | null; checkin: number | null; createdAt: number }
 
 export const DEFAULT_KIT: BrandKit = {
@@ -32,7 +32,7 @@ export const DEFAULT_KIT: BrandKit = {
   placement: { logo: "cover-closing", headshot: "cover-closing", handle: "cover-closing" },
   colorsSampled: false,
 };
-export const DEFAULT_SETTINGS: StudioSettings = { maxWordsPerSlide: 30, slideCount: { min: 5, max: 10 }, defaultPresets: ["carousel-4x5", "carousel-3x4", "shorts-9x16"], motion: DEFAULT_MOTION };
+export const DEFAULT_SETTINGS: StudioSettings = { maxWordsPerSlide: 30, slideCount: { min: 5, max: 10 }, defaultPresets: ["carousel-4x5", "carousel-3x4", "shorts-9x16"], motion: DEFAULT_MOTION, voice: DEFAULT_VOICE };
 
 const mergeKit = (base: BrandKit, p: Partial<BrandKit>): BrandKit => ({
   ...base,
@@ -41,8 +41,8 @@ const mergeKit = (base: BrandKit, p: Partial<BrandKit>): BrandKit => ({
   fonts: { ...base.fonts, ...p.fonts },
   placement: { ...base.placement, ...p.placement },
 });
-export type SettingsChange = Omit<Partial<StudioSettings>, "motion"> & { motion?: Partial<Motion> };
-const mergeSettings = (base: StudioSettings, p: SettingsChange): StudioSettings => ({ ...base, ...p, slideCount: { ...base.slideCount, ...p.slideCount }, motion: { ...base.motion, ...p.motion } });
+export type SettingsChange = Omit<Partial<StudioSettings>, "motion" | "voice"> & { motion?: Partial<Motion>; voice?: Partial<VoiceSettings> };
+const mergeSettings = (base: StudioSettings, p: SettingsChange): StudioSettings => ({ ...base, ...p, slideCount: { ...base.slideCount, ...p.slideCount }, motion: { ...base.motion, ...p.motion }, voice: { ...base.voice, ...p.voice } });
 
 export function getBrand(db: Db): { kit: BrandKit; settings: StudioSettings } {
   const row = db.prepare("select kit, settings from studio_brand where user_id = 'local'").get() as { kit: string; settings: string } | undefined;
@@ -106,6 +106,7 @@ export const SettingsPatch = z
     slideCount: z.object({ min: z.number().int().min(1).max(30), max: z.number().int().min(1).max(30) }).refine((s) => s.min <= s.max, "slideCount.min must not exceed max"),
     defaultPresets: z.array(z.enum(["carousel-4x5", "carousel-3x4", "shorts-9x16", "square", "landscape"])).min(1),
     motion: z.object({ speed: z.enum(MOTION_SPEEDS), entrance: z.enum(MOTION_ENTRANCES), transition: z.enum(MOTION_TRANSITIONS), emphasis: z.boolean() }).partial().strict(),
+    voice: z.object({ voiceId: z.string().trim().min(1).max(64), modelId: z.string().trim().min(1).max(64), enabled: z.boolean() }).partial().strict(),
   })
   .partial()
   .strict();

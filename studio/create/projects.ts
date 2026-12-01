@@ -20,7 +20,7 @@ const DEFAULT_FORMATS: Record<Format, boolean> = { carousel: true, infographic: 
 const FORMAT_LABEL: Record<Format, string> = { carousel: "Carousel", infographic: "Infographic", diagram: "Animated diagram" };
 function formatFields(r: any) {
   const formats = { ...DEFAULT_FORMATS, ...parseJson<Partial<Record<Format, boolean>>>(r.formats, {}) };
-  return { formats, pauseAfterCarousel: r.pause_after_carousel === 1, derivedStale: r.derived_stale === 1, diagramNote: r.diagram_note ?? null, notePending: r.note_pending === 1 };
+  return { formats, pauseAfterCarousel: r.pause_after_carousel === 1, derivedStale: r.derived_stale === 1, diagramNote: r.diagram_note ?? null, notePending: r.note_pending === 1, voiceChars: r.voice_chars ?? 0 };
 }
 
 // Every ticked format needs a ticked size that serves it.
@@ -122,7 +122,7 @@ export function addCheckin(db: Db, projectId: number, checkin: number, comment: 
 }
 
 export type OutputFormat = Format | "slides";
-export interface Output { id: number; preset: PresetId; kind: "png" | "pdf" | "preview" | "mp4" | "gif" | "infographic" | "diagram-still" | "diagram-slide"; format: OutputFormat | null; slideN: number | null; diagramN: number | null; note: string | null; createdAt: number }
+export interface Output { id: number; preset: PresetId; kind: "png" | "pdf" | "preview" | "mp4" | "gif" | "infographic" | "diagram-still" | "diagram-slide" | "mp3"; format: OutputFormat | null; slideN: number | null; diagramN: number | null; note: string | null; createdAt: number }
 export function getOutputs(db: Db, projectId: number): Output[] {
   return getOutputFiles(db, projectId).map(({ path: _path, ...o }) => o);
 }
@@ -150,6 +150,10 @@ export function setDiagramNote(db: Db, id: number, note: string | null): void {
 }
 
 // Continue's comment hasn't been applied yet: a retry applies it again.
+export function addVoiceChars(db: Db, id: number, chars: number): void {
+  db.prepare("update studio_projects set voice_chars = voice_chars + ? where id = ? and user_id = 'local'").run(chars, id);
+}
+
 export function setNotePending(db: Db, id: number, pending: boolean): void {
   db.prepare("update studio_projects set note_pending = ? where id = ? and user_id = 'local'").run(pending ? 1 : 0, id);
 }
@@ -167,7 +171,8 @@ export function saveInfographic(db: Db, projectId: number, info: Infographic | n
 function withDefaults(d: Diagram): Diagram {
   const last = d.steps.at(-1);
   const blank: Diagram["answerClaim"] = { text: d.title, kind: "fact", passageIds: [], status: "traced", reason: null, keptAt: null };
-  return { ...d, hook: d.hook ?? d.title, answer: d.answer ?? last?.caption ?? d.title, answerClaim: d.answerClaim ?? last?.claim ?? blank, placeAfter: d.placeAfter ?? null };
+  const narration = d.narration ?? { intro: "", steps: d.steps.map(() => ""), outro: "", edited: [false, ...d.steps.map(() => false), false], notes: [] };
+  return { ...d, hook: d.hook ?? d.title, answer: d.answer ?? last?.caption ?? d.title, answerClaim: d.answerClaim ?? last?.claim ?? blank, placeAfter: d.placeAfter ?? null, narration, voice: d.voice ?? null };
 }
 
 export function getDiagrams(db: Db, projectId: number): Diagram[] {

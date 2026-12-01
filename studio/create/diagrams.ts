@@ -187,6 +187,8 @@ async function writeOne(provider: ModelProvider, ctx: ScriptCtx, plan: { title: 
     answer: d.answer,
     answerClaim: traceClaims([{ text: d.answer, kind: "fact", passageIds: d.answerPassageIds, status: "traced", reason: null, keptAt: null }], d.answer, ctx.passages, null)[0],
     placeAfter: null,
+    narration: { intro: "", steps: d.steps.map(() => ""), outro: "", edited: [false, ...d.steps.map(() => false), false], notes: [] },
+    voice: null,
     issues: [],
   };
   const issues = checkLabels(diagram, { figureText: figureText(img), passages: ctx.passages });

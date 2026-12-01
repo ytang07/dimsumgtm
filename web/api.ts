@@ -250,7 +250,8 @@ export interface BrandKit {
   colorsSampled: boolean;
 }
 export interface Motion { speed: "slow" | "normal" | "fast"; entrance: "fade" | "rise" | "none"; transition: "fade" | "slide" | "none"; emphasis: boolean }
-export interface StudioSettings { maxWordsPerSlide: number; slideCount: { min: number; max: number }; defaultPresets: PresetId[]; motion: Motion }
+export interface VoiceSettings { voiceId: string; modelId: string; enabled: boolean }
+export interface StudioSettings { maxWordsPerSlide: number; slideCount: { min: number; max: number }; defaultPresets: PresetId[]; motion: Motion; voice: VoiceSettings }
 export interface Rule { id: number; text: string; status: "active" | "replaced" | "deleted"; replacedBy: number | null; projectId: number | null; checkin: number | null; createdAt: number }
 export interface AssetMeta { id: number; mime: string; name: string | null }
 export interface StyleSnapshot {
@@ -302,15 +303,16 @@ export interface Project {
   derivedStale: boolean;
   diagramNote: string | null;
   notePending: boolean;
+  voiceChars: number;
   createdAt: number;
   updatedAt: number;
 }
-export interface Output { id: number; preset: PresetId; kind: "png" | "pdf" | "preview" | "mp4" | "gif" | "infographic" | "diagram-still" | "diagram-slide"; format: Format | "slides" | null; slideN: number | null; diagramN: number | null; note: string | null; createdAt: number }
+export interface Output { id: number; preset: PresetId; kind: "png" | "pdf" | "preview" | "mp4" | "gif" | "infographic" | "diagram-still" | "diagram-slide" | "mp3"; format: Format | "slides" | null; slideN: number | null; diagramN: number | null; note: string | null; createdAt: number }
 export interface InfoPoint { label: string; text: string; claims: Claim[] }
 export interface Infographic { title: string; subtitle: string | null; points: InfoPoint[]; stat: { value: string; label: string; claims: Claim[] } | null; take: string | null; credits: string | null; issues: string[] }
 export interface DiagramNode { id: string; label: string; kind: string; group: string | null; passageIds: number[] }
 export interface DiagramStep { nodeIds: string[]; edgeIds: number[]; caption: string; claim: Claim }
-export interface Diagram { n: number; title: string; sourceImageId: number | null; nodes: DiagramNode[]; edges: { from: string; to: string; label: string | null }[]; groups: { id: string; label: string }[]; steps: DiagramStep[]; hook: string; answer: string; answerClaim: Claim; placeAfter: number | null; issues: string[] }
+export interface Diagram { n: number; title: string; sourceImageId: number | null; nodes: DiagramNode[]; edges: { from: string; to: string; label: string | null }[]; groups: { id: string; label: string }[]; steps: DiagramStep[]; hook: string; answer: string; answerClaim: Claim; placeAfter: number | null; narration: { intro: string; steps: string[]; outro: string; edited: boolean[]; notes: string[] }; voice: { voiceId: string; modelId: string; segments: { text: string; file: string; seconds: number }[] } | null; issues: string[] }
 export interface ProjectDetail extends Project { busy: boolean; slides: Slide[]; outputs: Output[]; infographic: Infographic | null; diagrams: Diagram[] }
 export const FORMATS: Format[] = ["carousel", "infographic", "diagram"];
 // The first ticked format with no ticked size that serves it, mirroring the server's check.

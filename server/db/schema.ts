@@ -270,4 +270,13 @@ export const MIGRATIONS: string[] = [
   `
   alter table studio_projects add column note_pending integer not null default 0;
   `,
+  `
+  create table studio_outputs_new (id integer primary key, project_id integer not null references studio_projects(id) on delete cascade, preset text not null,
+    kind text not null check (kind in ('png','pdf','preview','mp4','gif','infographic','diagram-still','diagram-slide','mp3')), format text, slide_n integer, diagram_n integer,
+    path text not null, note text, created_at integer not null);
+  insert into studio_outputs_new select id, project_id, preset, kind, format, slide_n, diagram_n, path, note, created_at from studio_outputs;
+  drop table studio_outputs;
+  alter table studio_outputs_new rename to studio_outputs;
+  alter table studio_projects add column voice_chars integer not null default 0;
+  `,
 ];
