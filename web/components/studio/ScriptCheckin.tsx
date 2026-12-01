@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { api, ApiError, type ProjectDetail, type Rule, type Slide, type SlideEdit } from "../../api";
+import { NarrationReview } from "./NarrationReview";
 import { ErrorNote } from "../common";
 import type { PassageLoader } from "./Claims";
 import { SlideRow, type FigureOption } from "./SlideRow";
@@ -183,6 +184,7 @@ export function ScriptCheckin(props: {
           {dirty && <span className="faint">Save or discard your edits before commenting.</span>}
         </div>
       </div>
+      <NarrationReview project={project} disabled={busy !== null || dirty} onChanged={props.onApproved} />
     </section>
   );
 }

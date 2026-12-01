@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { api, PRESET_IDS, PRESET_LABELS, type Motion, type PresetId, type StyleSnapshot } from "../../api";
+import { api, PRESET_IDS, PRESET_LABELS, type Motion, type PresetId, type StyleSnapshot, type VoiceSettings } from "../../api";
 import { ErrorNote, useFlash } from "../common";
 
 const SPEEDS: [Motion["speed"], string][] = [["slow", "Slow"], ["normal", "Normal"], ["fast", "Fast"]];
@@ -14,6 +14,7 @@ export function StyleSettings({ style, reload }: { style: StyleSnapshot; reload:
   const [max, setMax] = useState(String(style.settings.slideCount.max));
   const [presets, setPresets] = useState<PresetId[]>(style.settings.defaultPresets);
   const [motion, setMotion] = useState<Motion>(style.settings.motion);
+  const [voice, setVoice] = useState<VoiceSettings>(style.settings.voice);
   const setM = (p: Partial<Motion>) => setMotion((m) => ({ ...m, ...p }));
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -28,7 +29,7 @@ export function StyleSettings({ style, reload }: { style: StyleSnapshot; reload:
     if (!presets.length) return setError("Pick at least one size.");
     setBusy(true);
     try {
-      await api.put("/api/studio/style", { settings: { maxWordsPerSlide: w, slideCount: { min: lo, max: hi }, defaultPresets: presets, motion } });
+      await api.put("/api/studio/style", { settings: { maxWordsPerSlide: w, slideCount: { min: lo, max: hi }, defaultPresets: presets, motion, voice: { ...voice, voiceId: voice.voiceId.trim(), modelId: voice.modelId.trim() } } });
       flash.ok("Settings saved.");
       await reload();
     } catch (e) {
@@ -94,6 +95,24 @@ export function StyleSettings({ style, reload }: { style: StyleSnapshot; reload:
           <input type="checkbox" checked={motion.emphasis} onChange={(e) => setM({ emphasis: e.target.checked })} />
           Key numbers pop in (zoom)
         </label>
+      </fieldset>
+      <fieldset className="editor">
+        <legend className="faint">Voiceover (ElevenLabs)</legend>
+        <label className="check">
+          <input type="checkbox" checked={voice.enabled} onChange={(e) => setVoice({ ...voice, enabled: e.target.checked })} />
+          Narrate the diagram videos in my voice
+        </label>
+        <div className="row">
+          <label className="field grow">
+            Voice ID
+            <input value={voice.voiceId} onChange={(e) => setVoice({ ...voice, voiceId: e.target.value })} />
+          </label>
+          <label className="field">
+            Model
+            <input value={voice.modelId} onChange={(e) => setVoice({ ...voice, modelId: e.target.value })} />
+          </label>
+        </div>
+        <p className="faint">The key is ELEVENLABS_API_KEY in .env.local (or the project's .env). Narration is reviewed at the script check-in and voiced when you approve.</p>
       </fieldset>
       <div className="row">
         <button type="button" className="primary" disabled={busy} onClick={() => void save()}>Save settings</button>

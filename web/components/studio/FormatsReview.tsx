@@ -153,6 +153,23 @@ function DiagramCard({ project, d, load, act, locked }: Props & { d: Diagram; ac
           </li>
         ))}
       </ol>
+      {(() => {
+        const mp3 = mine.find((o) => o.kind === "mp3");
+        return (
+          <div className="stack">
+            <strong>Narration</strong>
+            {mp3 ? (
+              <div className="row">
+                <audio controls preload="none" src={fileUrl(project, mp3)} aria-label={`Diagram ${d.n} narration`} />
+                <a href={fileUrl(project, mp3)} download>Download MP3</a>
+              </div>
+            ) : null}
+            <ol className="faint">
+              {[d.narration.intro, ...d.narration.steps, d.narration.outro].filter(Boolean).map((line, i) => <li key={i}>{line}</li>)}
+            </ol>
+          </div>
+        );
+      })()}
       <div className="stack">
         <strong>The answer</strong>
         <span>{d.answer}</span>
@@ -201,7 +218,7 @@ export function FormatsReview(props: Props) {
   // A video of all the diagrams together, from before each diagram got its own.
   const videos = project.outputs.filter((o) => o.format === "diagram" && o.diagramN == null && (o.kind === "mp4" || o.kind === "gif"));
   const earlier = project.outputs.filter((o) => o.format === "slides");
-  const making = project.busy && !!project.progress && /^(Making the video|Making diagram post|Checking the diagrams|Fixing diagram|Rendering the infographic|Building the diagram)/.test(project.progress);
+  const making = project.busy && !!project.progress && /^(Making the video|Making diagram post|Checking the diagrams|Fixing diagram|Rendering the infographic|Building the diagram|Voicing the narration)/.test(project.progress);
   const failed = !project.busy && project.progress?.startsWith("Video failed") ? project.progress : null;
 
   return (
@@ -226,6 +243,7 @@ export function FormatsReview(props: Props) {
         </div>
       )}
       {making && <p className="faint" role="status">{project.progress}…</p>}
+      {project.voiceChars > 0 && <p className="faint">Voiced so far: {project.voiceChars.toLocaleString()} characters of ElevenLabs credit.</p>}
       {failed && <div className="notice warn">{failed}</div>}
 
       {project.infographic && <InfographicSection {...props} info={project.infographic} act={act} locked={locked} />}
