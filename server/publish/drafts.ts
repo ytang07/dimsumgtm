@@ -13,6 +13,8 @@ export interface DraftInput {
   caption: string;
   title?: string;
   mediaIds: number[];
+  /** Per-site captions kept on the draft itself, so they last before any account is picked. A target's own override wins. */
+  siteCaptions?: Partial<Record<Site, string>>;
   targets: { accountId: number; scheduledAt: number; captionOverride?: string }[];
 }
 
@@ -40,6 +42,7 @@ export interface DraftView {
   status: "draft" | "approved" | "canceled";
   caption: string;
   title: string | null;
+  siteCaptions: Partial<Record<Site, string>>;
   media: Omit<MediaRow, "path">[];
   targets: TargetView[];
   approvedAt: number | null;
@@ -52,8 +55,8 @@ export class DraftProblemsError extends Error {
   }
 }
 export class DraftLockedError extends Error {
-  constructor() {
-    super("Part of this draft is already posted or posting, so it can't be changed. Make a new draft instead.");
+  constructor(message = "Part of this draft is already posted or posting, so it can't be changed. Make a new draft instead.") {
+    super(message);
   }
 }
 export class DraftInputError extends Error {}
@@ -103,6 +106,7 @@ export function getDraft(db: Db, id: number): DraftView | undefined {
     status: d.status,
     caption: d.caption,
     title: d.title,
+    siteCaptions: JSON.parse(d.site_captions ?? "{}"),
     media: mediaOf(db, id).map(publicMedia),
     targets: (db.prepare(`${TARGET_SELECT} where t.draft_id = ? order by t.scheduled_at, t.id`).all(id) as any[]).map(toTarget),
     approvedAt: d.approved_at,
@@ -136,10 +140,15 @@ function writeParts(db: Db, id: number, input: DraftInput) {
   for (const x of input.targets) t.run(id, x.accountId, x.scheduledAt, x.captionOverride?.length ? x.captionOverride : null);
 }
 
+const siteCaptionsJson = (input: DraftInput) =>
+  JSON.stringify(Object.fromEntries(Object.entries(input.siteCaptions ?? {}).filter(([site, text]) => site in POST_SITES && typeof text === "string")));
+
 export function createDraft(db: Db, input: DraftInput): DraftView {
   validate(db, input);
   const id = db.transaction(() => {
-    const id = Number(db.prepare("insert into drafts (caption, title) values (?, ?)").run(input.caption, input.title?.trim() || null).lastInsertRowid);
+    const id = Number(
+      db.prepare("insert into drafts (caption, title, site_captions) values (?, ?, ?)").run(input.caption, input.title?.trim() || null, siteCaptionsJson(input)).lastInsertRowid,
+    );
     writeParts(db, id, input);
     return id;
   })();
@@ -153,9 +162,10 @@ export function updateDraft(db: Db, id: number, input: DraftInput): DraftView {
   if (d.targets.some((t) => t.status === "posting" || t.status === "posted" || t.status === "unsure")) throw new DraftLockedError();
   validate(db, input);
   db.transaction(() => {
-    db.prepare("update drafts set caption = ?, title = ?, status = 'draft', approved_hash = null, approved_at = null, updated_at = ? where id = ?").run(
+    db.prepare("update drafts set caption = ?, title = ?, site_captions = ?, status = 'draft', approved_hash = null, approved_at = null, updated_at = ? where id = ?").run(
       input.caption,
       input.title?.trim() || null,
+      siteCaptionsJson(input),
       Date.now(),
       id,
     );
@@ -203,6 +213,14 @@ export function approveDraft(db: Db, id: number): DraftView {
     db.prepare("update drafts set status = 'approved', approved_hash = ?, approved_at = ?, updated_at = ? where id = ?").run(contentHash(db, id), Date.now(), Date.now(), id);
   })();
   return getDraft(db, id)!;
+}
+
+// Deletes the draft and its queued posts. A post that's going out, or may have gone out, keeps its draft until it's settled.
+export function deleteDraft(db: Db, id: number): void {
+  const d = getDraft(db, id);
+  if (!d) throw new DraftInputError(`Draft ${id} not found`);
+  if (d.targets.some((t) => t.status === "posting" || t.status === "unsure")) throw new DraftLockedError("Part of this draft is posting, or may have posted. Settle that post in the queue first, then delete the draft.");
+  db.prepare("delete from drafts where id = ? and user_id = 'local'").run(id);
 }
 
 export function cancelTarget(db: Db, targetId: number): void {

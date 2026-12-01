@@ -178,6 +178,7 @@ export interface Draft {
   status: "draft" | "approved" | "canceled";
   caption: string;
   title: string | null;
+  siteCaptions: Partial<Record<PostSite, string>>;
   media: MediaItem[];
   targets: Target[];
   approvedAt: number | null;

@@ -3,7 +3,7 @@ import type { Claim, Passage, Slide } from "../types";
 import { LAYOUTS } from "../templates/layouts";
 
 // Every string in the slots except the closing credits, which name sources rather than claim anything.
-function slotText(slots: Record<string, unknown>): string {
+export function slotText(slots: Record<string, unknown>): string {
   const out: string[] = [];
   const walk = (v: unknown) => {
     if (typeof v === "string") out.push(v);

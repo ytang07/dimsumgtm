@@ -24,11 +24,14 @@ export function xLength(text: string): number {
 
 const num = (n: number) => n.toLocaleString("en-US");
 
-export function checkTarget(site: Site, input: { caption: string; title?: string; media: { kind: MediaKind }[] }): string[] {
+export function checkTarget(site: Site, input: { caption: string; title?: string; media: { kind: MediaKind; mime?: string }[] }): string[] {
   const { caption, media } = input;
   const images = media.filter((m) => m.kind === "image").length;
   const videos = media.filter((m) => m.kind === "video").length;
   const pdfs = media.filter((m) => m.kind === "pdf").length;
+  const gifs = media.filter((m) => m.mime === "image/gif").length;
+  // X and LinkedIn play a GIF only when it's the post's only media.
+  const lonelyGif = gifs > 0 && media.length > 1;
   const p: string[] = [];
   if (!caption.trim() && !media.length) return ["Add a caption or media."];
 
@@ -36,6 +39,7 @@ export function checkTarget(site: Site, input: { caption: string; title?: string
     const len = xLength(caption);
     if (len > LIMITS.x.caption) p.push(`X allows ${LIMITS.x.caption} characters; this is ${num(len)}.`);
     if (pdfs) p.push("X doesn't take PDFs.");
+    else if (lonelyGif) p.push("X takes one GIF on its own, with no other images or video.");
     else if (images && videos) p.push("X allows images or one video, not both.");
     else if (images > LIMITS.x.images) p.push(`X allows up to ${LIMITS.x.images} images.`);
     else if (videos > 1) p.push("X allows one video.");
@@ -45,6 +49,7 @@ export function checkTarget(site: Site, input: { caption: string; title?: string
     const L = LIMITS.instagram;
     if (!images && !videos) p.push(pdfs ? "Instagram doesn't take PDFs." : "Instagram needs at least one image or video.");
     else if (pdfs) p.push("Instagram doesn't take PDFs.");
+    else if (gifs) p.push("Instagram doesn't take GIFs. Publish the MP4 instead.");
     if (media.length > L.items) p.push(`Instagram allows up to ${L.items} items.`);
     if ([...caption].length > L.caption) p.push(`Instagram allows ${num(L.caption)} characters; this is ${num([...caption].length)}.`);
     const tags = caption.match(/#[\p{L}\p{N}_]+/gu)?.length ?? 0;
@@ -56,6 +61,7 @@ export function checkTarget(site: Site, input: { caption: string; title?: string
     if ([...caption].length > L.caption) p.push(`LinkedIn allows ${num(L.caption)} characters; this is ${num([...caption].length)}.`);
     // The LinkedIn web composer (checked 2026-11-28) takes images or video, not documents.
     if (pdfs) p.push("LinkedIn's composer doesn't take PDFs.");
+    else if (lonelyGif) p.push("LinkedIn takes one GIF on its own, with no other images or video.");
     else if (images && videos) p.push("LinkedIn takes images or one video, not both.");
     else if (videos > 1) p.push("LinkedIn allows one video.");
     else if (images > L.images) p.push(`LinkedIn allows up to ${L.images} images.`);

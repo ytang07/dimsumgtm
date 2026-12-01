@@ -5,6 +5,7 @@ import type { Db } from "../db/client";
 import {
   approveDraft,
   cancelTarget,
+  deleteDraft,
   createDraft,
   DraftInputError,
   DraftLockedError,
@@ -25,6 +26,7 @@ const DraftBody = z.object({
   caption: z.string().max(10_000),
   title: z.string().max(200).optional(),
   mediaIds: z.array(z.number().int()).max(20),
+  siteCaptions: z.object({ instagram: z.string().max(10_000), linkedin: z.string().max(10_000), x: z.string().max(10_000) }).partial().optional(),
   targets: z.array(z.object({ accountId: z.number().int(), scheduledAt: z.number().int(), captionOverride: z.string().max(10_000).optional() })).max(20),
 });
 
@@ -78,6 +80,16 @@ export async function draftRoutes(app: FastifyInstance, { db, postNow, artifacts
   app.post<{ Params: { id: string } }>("/api/drafts/:id/approve", async (req, reply) => {
     try {
       return viewD(approveDraft(db, idOf(req)));
+    } catch (err) {
+      return fail(reply, err);
+    }
+  });
+
+  app.delete<{ Params: { id: string } }>("/api/drafts/:id", async (req, reply) => {
+    if (!getDraft(db, idOf(req))) return reply.code(404).send({ error: "Not found" });
+    try {
+      deleteDraft(db, idOf(req));
+      return reply.code(204).send();
     } catch (err) {
       return fail(reply, err);
     }

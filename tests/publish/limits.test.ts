@@ -4,6 +4,7 @@ import { checkTarget, xLength } from "../../server/publish/limits";
 const img = { kind: "image" as const };
 const vid = { kind: "video" as const };
 const pdf = { kind: "pdf" as const };
+const gif = { kind: "image" as const, mime: "image/gif" };
 
 describe("xLength", () => {
   it("counts a link as 23 and CJK as 2", () => {
@@ -38,5 +39,13 @@ describe("checkTarget", () => {
   });
   it("needs some text or media everywhere", () => {
     expect(checkTarget("linkedin", { caption: "  ", media: [] })).toEqual(["Add a caption or media."]);
+  });
+
+  it("GIFs: one on its own on X and LinkedIn, none on Instagram", () => {
+    expect(checkTarget("x", { caption: "hi", media: [gif] })).toEqual([]);
+    expect(checkTarget("linkedin", { caption: "hi", media: [gif] })).toEqual([]);
+    expect(checkTarget("x", { caption: "hi", media: [gif, img] })).toEqual(["X takes one GIF on its own, with no other images or video."]);
+    expect(checkTarget("linkedin", { caption: "hi", media: [gif, gif] })).toEqual(["LinkedIn takes one GIF on its own, with no other images or video."]);
+    expect(checkTarget("instagram", { caption: "hi", media: [gif] })).toEqual(["Instagram doesn't take GIFs. Publish the MP4 instead."]);
   });
 });

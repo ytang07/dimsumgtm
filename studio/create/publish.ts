@@ -6,16 +6,21 @@ import { saveMedia } from "../../server/publish/media";
 import type { Project } from "../types";
 import { getOutputFiles, ProjectInputError } from "./projects";
 
-// What each Studio file becomes in a post. GIFs, PDFs and MP3s aren't taken by the posting sites' composers.
-const POSTABLE: Record<string, string> = { png: "image/png", infographic: "image/png", "diagram-slide": "image/png", "diagram-still": "image/png", mp4: "video/mp4" };
+// What each Studio file becomes in a post. PDFs and MP3s aren't taken by the posting sites' composers.
+const POSTABLE: Record<string, string> = { png: "image/png", infographic: "image/png", "diagram-slide": "image/png", "diagram-still": "image/png", mp4: "video/mp4", gif: "image/gif" };
 const REFUSED: Record<string, string> = {
-  gif: "The posting sites don't take GIFs here. Publish the MP4 instead.",
   pdf: "None of the posting sites take PDFs here. Publish the slides instead.",
   mp3: "A voiceover can't be posted on its own. Publish the MP4, which has it.",
 };
 
 /** Copies the picked files into the publish media store, in the order given, and makes an unapproved draft of them. */
-export function draftFromOutputs(db: Db, mediaDir: string, project: Project, outputIds: number[]): DraftView {
+export function draftFromOutputs(
+  db: Db,
+  mediaDir: string,
+  project: Project,
+  outputIds: number[],
+  text: { caption?: string; xCaption?: string } = {},
+): DraftView {
   if (!outputIds.length) throw new ProjectInputError("Pick at least one file to publish.");
   const files = getOutputFiles(db, project.id);
   const picked = outputIds.map((id) => {
@@ -26,5 +31,7 @@ export function draftFromOutputs(db: Db, mediaDir: string, project: Project, out
     return o;
   });
   const media = picked.map((o) => saveMedia(db, mediaDir, readFileSync(o.path), POSTABLE[o.kind], basename(o.path)));
-  return createDraft(db, { caption: project.chosenAngle?.hook ?? "", mediaIds: media.map((m) => m.id), targets: [] });
+  const caption = text.caption?.trim() ? text.caption : (project.chosenAngle?.hook ?? "");
+  const siteCaptions = text.xCaption?.trim() ? { x: text.xCaption } : {};
+  return createDraft(db, { caption, siteCaptions, mediaIds: media.map((m) => m.id), targets: [] });
 }

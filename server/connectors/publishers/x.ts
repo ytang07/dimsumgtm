@@ -28,7 +28,7 @@ export function xPublisher(opts: PosterOptions = {}): Publisher {
       });
 
       if (ctx.media.length) {
-        const video = ctx.media.some((m) => m.kind === "video");
+        const video = ctx.media.some((m) => m.kind === "video" || m.mime === "image/gif");
         await page.locator(SEL.file).first().setInputFiles(ctx.media.map((m) => m.path));
         const found = await waitForCount(async () => {
           const els = await page.locator('[data-testid="attachments"] [data-testid="attachment"]').count();
@@ -41,7 +41,7 @@ export function xPublisher(opts: PosterOptions = {}): Publisher {
       await checkCaption(box, ctx.caption);
 
       const post = page.locator(SEL.post).first();
-      const ready = Date.now() + (ctx.media.some((m) => m.kind === "video") ? VIDEO_MS : UPLOAD_MS);
+      const ready = Date.now() + (ctx.media.some((m) => m.kind === "video" || m.mime === "image/gif") ? VIDEO_MS : UPLOAD_MS);
       while ((await post.getAttribute("aria-disabled")) === "true" || (await post.isDisabled())) {
         if (Date.now() > ready) throw new PostAbort("X's Post button stayed disabled.");
         await page.waitForTimeout(500);

@@ -16,6 +16,8 @@ import { mainSequence, makeDecks } from "./decks";
 import { checkDiagrams, hasSpecs, makeDiagramVideo, makeInfographic, narrate, planDiagrams } from "./formats";
 import { reviseInfographic } from "./infographic";
 import { draftFromOutputs } from "./publish";
+import { listPieces } from "./pieces";
+import { pieceContent, writeCaption } from "./caption";
 import { BusyError, PLAN_FAILED, exclusive, isBusy, projectDir, redoSlide, runStage, schedulePreviews, scriptCtx, trackedProvider, type Stage, type StageOpts } from "./runner";
 import { carryKept, reviseSlides, SlidesInput, toSlides, withCredits } from "./script";
 import { zodProblem } from "./tool";
@@ -511,6 +513,55 @@ export async function projectRoutes(app: FastifyInstance, deps: StudioDeps) {
     if (!Array.isArray(ids) || !ids.every((i) => Number.isInteger(i))) return reply.code(400).send({ error: "outputIds must be a list of file ids." });
     try {
       return draftFromOutputs(db, deps.config.mediaDir, project, ids as number[]);
+    } catch (err) {
+      if (err instanceof ProjectInputError) return reply.code(400).send({ error: err.message });
+      throw err;
+    }
+  });
+
+  // Publish → New draft → Choose from Studio: every project's postable pieces, tagged with size and the sites they were made for.
+  app.get("/api/studio/pieces", async () =>
+    listProjects(db)
+      .map((p) => ({ projectId: p.id, title: p.title, updatedAt: p.updatedAt, pieces: listPieces(db, p) }))
+      .filter((p) => p.pieces.length),
+  );
+
+  // A caption for one piece, written by the project's model from the piece's own text and the angle.
+  app.post<{ Params: { id: string }; Body: { key?: unknown } | undefined }>("/api/studio/projects/:id/caption", async (req, reply) => {
+    const project = getProject(db, Number(req.params.id));
+    if (!project) return reply.code(404).send({ error: "Not found" });
+    const piece = listPieces(db, project).find((p) => p.key === req.body?.key);
+    if (!piece) return reply.code(400).send({ error: "That piece isn't part of this project any more. Reload the list." });
+    const content = pieceContent(piece, { slides: getSlides(db, project.id), infographic: getInfographic(db, project.id), diagrams: getDiagrams(db, project.id) });
+    try {
+      return await writeCaption(trackedProvider(deps, project.id), project, piece, content, listRules(db));
+    } catch (err) {
+      return reply.code(502).send({ error: (err as Error).message });
+    }
+  });
+
+  // Several picked pieces at once: one unapproved draft each, all or none.
+  app.post<{ Body: { items?: unknown } | undefined }>("/api/studio/drafts", async (req, reply) => {
+    const items = req.body?.items;
+    const ok =
+      Array.isArray(items) &&
+      items.length > 0 &&
+      items.length <= 50 &&
+      items.every(
+        (i) =>
+          i && Number.isInteger(i.projectId) && Array.isArray(i.outputIds) && i.outputIds.every((o: unknown) => Number.isInteger(o)) &&
+          (i.caption === undefined || (typeof i.caption === "string" && i.caption.length <= 10_000)) &&
+          (i.xCaption === undefined || (typeof i.xCaption === "string" && i.xCaption.length <= 10_000)),
+      );
+    if (!ok) return reply.code(400).send({ error: "items must be a list of { projectId, outputIds, caption?, xCaption? }." });
+    try {
+      return db.transaction(() =>
+        (items as { projectId: number; outputIds: number[]; caption?: string; xCaption?: string }[]).map((i) => {
+          const project = getProject(db, i.projectId);
+          if (!project) throw new ProjectInputError(`Studio project ${i.projectId} no longer exists.`);
+          return draftFromOutputs(db, deps.config.mediaDir, project, i.outputIds, { caption: i.caption, xCaption: i.xCaption });
+        }),
+      )();
     } catch (err) {
       if (err instanceof ProjectInputError) return reply.code(400).send({ error: err.message });
       throw err;

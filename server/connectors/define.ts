@@ -32,7 +32,7 @@ export interface Capability {
 export interface PublishCtx {
   page: Page;
   account: DiscoveredAccount;
-  media: { path: string; kind: "image" | "video" | "pdf" }[];
+  media: { path: string; kind: "image" | "video" | "pdf"; mime?: string }[];
   caption: string;
   title?: string;
   // Saves a screenshot and returns its path.

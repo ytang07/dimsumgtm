@@ -93,6 +93,27 @@ function DiagramCard({ project, d, load, act, locked }: Props & { d: Diagram; ac
     <li className="stack panel">
       <h4>Diagram post {d.n}: {d.title}{d.n === 1 && d.placeAfter != null ? <span className="tag">Also built into the carousel</span> : null}</h4>
       <p className="muted">{d.hook}</p>
+      {(media.length > 0 || sizes.length > 0) && (
+        <div className="row publish-row">
+          <strong>Publish this diagram:</strong>
+          {media.filter((o) => o.kind === "mp4").map((o) => (
+            <PublishButton key={o.id} projectId={project.id} outputIds={[o.id]} label={`Video ${PRESET_LABELS[o.preset].split(" · ")[0]}`} disabled={project.busy} className="" />
+          ))}
+          {media.filter((o) => o.kind === "gif").map((o) => (
+            <PublishButton key={o.id} projectId={project.id} outputIds={[o.id]} label="GIF" disabled={project.busy} className="" />
+          ))}
+          {sizes.map((preset) => (
+            <PublishButton
+              key={preset}
+              projectId={project.id}
+              outputIds={mine.filter((o) => o.kind === "diagram-slide" && o.preset === preset).sort((a, b) => (a.slideN ?? 0) - (b.slideN ?? 0)).map((o) => o.id)}
+              label={`Slides ${PRESET_LABELS[preset].split(" · ")[0]}`}
+              disabled={project.busy}
+              className=""
+            />
+          ))}
+        </div>
+      )}
       {sizes.map((preset) => {
         const slides = mine.filter((o) => o.kind === "diagram-slide" && o.preset === preset).sort((a, b) => (a.slideN ?? 0) - (b.slideN ?? 0));
         const pdf = mine.find((o) => o.kind === "pdf" && o.preset === preset);
@@ -101,7 +122,6 @@ function DiagramCard({ project, d, load, act, locked }: Props & { d: Diagram; ac
             <div className="row">
               <strong>{PRESET_LABELS[preset]}</strong>
               {pdf && <a className="button" href={fileUrl(project, pdf)} target="_blank" rel="noreferrer">PDF</a>}
-              <PublishButton projectId={project.id} outputIds={slides.map((o) => o.id)} label="Publish slides…" disabled={project.busy} />
             </div>
             <ol className={`slide-strip ${preset}`}>
               {slides.map((o, i) => (
@@ -119,7 +139,7 @@ function DiagramCard({ project, d, load, act, locked }: Props & { d: Diagram; ac
           {media.map((o) => (
             <figure key={o.id}>
               {o.kind === "mp4" ? <video src={fileUrl(project, o)} controls loop muted playsInline preload="metadata" aria-label={`Diagram ${d.n} video, ${PRESET_LABELS[o.preset]}`} /> : <img src={fileUrl(project, o)} alt={`Diagram ${d.n} GIF`} loading="lazy" />}
-              <figcaption className="row"><strong>{o.kind === "mp4" ? PRESET_LABELS[o.preset] : "GIF"}</strong><a href={fileUrl(project, o)} download>Download</a>{o.kind === "mp4" && <PublishButton projectId={project.id} outputIds={[o.id]} disabled={project.busy} />}</figcaption>
+              <figcaption className="row"><strong>{o.kind === "mp4" ? PRESET_LABELS[o.preset] : "GIF"}</strong><a href={fileUrl(project, o)} download>Download</a></figcaption>
               {o.note && <p className="problem">{o.note}</p>}
             </figure>
           ))}

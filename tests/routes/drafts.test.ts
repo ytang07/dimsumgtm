@@ -30,6 +30,15 @@ describe("draft routes", () => {
     expect((await app.inject("/api/drafts")).json()).toHaveLength(1);
   });
 
+  it("keeps per-site captions on the draft before any account is picked", async () => {
+    const { app, media } = await setup();
+    const d = (await app.inject({ method: "POST", url: "/api/drafts", payload: { caption: "long", siteCaptions: { x: "short" }, mediaIds: [media.id], targets: [] } })).json();
+    expect(d.siteCaptions).toEqual({ x: "short" });
+    const u = (await app.inject({ method: "PUT", url: `/api/drafts/${d.id}`, payload: { caption: "long", siteCaptions: { x: "shorter", linkedin: "pro" }, mediaIds: [media.id], targets: [] } })).json();
+    expect(u.siteCaptions).toEqual({ x: "shorter", linkedin: "pro" });
+    expect((await app.inject({ method: "POST", url: "/api/drafts", payload: { caption: "a", siteCaptions: { x: 1 }, mediaIds: [], targets: [] } })).statusCode).toBe(400);
+  });
+
   it("refuses approval with the problems listed, and validates input", async () => {
     const { app, x, media } = await setup();
     const d = (await app.inject({ method: "POST", url: "/api/drafts", payload: { caption: "a".repeat(300), mediaIds: [media.id], targets: [{ accountId: x, scheduledAt: Date.now() + 60_000 }] } })).json();
@@ -63,5 +72,23 @@ describe("draft routes", () => {
     expect((await app.inject({ method: "POST", url: "/api/targets/7/post-now" })).statusCode).toBe(200);
     expect(calls).toEqual([7]);
   });
-});
 
+  it("deletes a draft and its queued posts, but not one that's posting or unsure", async () => {
+    const { db, app, x, media } = await setup();
+    const at = Date.now() + 3_600_000;
+    const make = async () => (await app.inject({ method: "POST", url: "/api/drafts", payload: { caption: "hi", mediaIds: [media.id], targets: [{ accountId: x, scheduledAt: at }] } })).json();
+    const d = await make();
+    await app.inject({ method: "POST", url: `/api/drafts/${d.id}/approve` });
+    expect((await app.inject({ method: "DELETE", url: `/api/drafts/${d.id}` })).statusCode).toBe(204);
+    expect((await app.inject(`/api/drafts/${d.id}`)).statusCode).toBe(404);
+    expect((await app.inject("/api/queue")).json()).toEqual([]);
+    expect((await app.inject(`/api/media/${media.id}`)).statusCode).toBe(200);
+    expect((await app.inject({ method: "DELETE", url: `/api/drafts/${d.id}` })).statusCode).toBe(404);
+    for (const status of ["posting", "unsure"]) {
+      const busy = await make();
+      db.prepare("update draft_targets set status = ? where draft_id = ?").run(status, busy.id);
+      const res = await app.inject({ method: "DELETE", url: `/api/drafts/${busy.id}` });
+      expect(res.statusCode).toBe(409);
+    }
+  });
+});

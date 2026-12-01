@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { checkTarget, xLength } from "../../server/publish/limits";
 import { api, ApiError, POST_SITE_NAMES, uploadMedia, type ConnectorInfo, type Draft, type MediaItem, type PostSite } from "../api";
 import { ErrorNote, PageHead } from "../components/common";
+import { StudioPicker } from "../components/StudioPicker";
 import { go, useApi } from "../hooks";
 import { toLocalInput } from "./Publish";
 
@@ -30,6 +31,7 @@ export function DraftEditor({ id }: { id: number | null }) {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(!id);
+  const [fromStudio, setFromStudio] = useState(false);
 
   useEffect(() => {
     const d = existing.data;
@@ -37,7 +39,7 @@ export function DraftEditor({ id }: { id: number | null }) {
     setCaption(d.caption);
     setMedia(d.media);
     setPicks(d.targets.filter((t) => t.status !== "canceled").map((t) => ({ accountId: t.accountId, at: toLocalInput(t.scheduledAt) })));
-    const o: Partial<Record<PostSite, string>> = {};
+    const o: Partial<Record<PostSite, string>> = { ...d.siteCaptions };
     for (const t of d.targets) if (t.captionOverride != null) o[t.platform] = t.captionOverride;
     setOverrides(o);
     setProblems(d.problems ?? []);
@@ -84,6 +86,7 @@ export function DraftEditor({ id }: { id: number | null }) {
 
   const body = () => ({
     caption,
+    siteCaptions: Object.fromEntries(Object.entries(overrides).filter(([, t]) => t != null)),
     mediaIds: media.map((m) => m.id),
     targets: picks.map((p) => {
       const site = siteOf(p.accountId)!;
@@ -121,9 +124,43 @@ export function DraftEditor({ id }: { id: number | null }) {
   const blocking = livePreview.some((p) => p.issues.length) || !picks.length || picks.some((p) => !p.at);
 
   if (id && !loaded) return <PageHead title="Draft" />;
+  if (!id && fromStudio)
+    return (
+      <>
+        <PageHead title="New drafts from Studio" actions={<a className="button quiet" href="#/publish">Back to Publish</a>}>
+          Tick finished pieces from your Studio projects. Each one becomes its own draft.
+        </PageHead>
+        <StudioPicker onCancel={() => setFromStudio(false)} />
+      </>
+    );
   return (
     <>
-      <PageHead title={id ? "Edit draft" : "New draft"} actions={<a className="button quiet" href="#/publish">Back to Publish</a>}>
+      <PageHead
+        title={id ? "Edit draft" : "New draft"}
+        actions={
+          <>
+            {id && !locked && (
+              <button
+                type="button"
+                className="quiet danger"
+                disabled={!!busy}
+                onClick={async () => {
+                  if (!confirm(wasApproved ? "Delete this draft? Its scheduled posts are canceled. This can't be undone." : "Delete this draft? This can't be undone.")) return;
+                  try {
+                    await api.del(`/api/drafts/${id}`);
+                    go("publish");
+                  } catch (e) {
+                    setError((e as Error).message);
+                  }
+                }}
+              >
+                Delete draft
+              </button>
+            )}
+            <a className="button quiet" href="#/publish">Back to Publish</a>
+          </>
+        }
+      >
         Approve a draft once. It then goes out at each account's time exactly as approved.
       </PageHead>
       <ErrorNote error={error} />
@@ -132,7 +169,14 @@ export function DraftEditor({ id }: { id: number | null }) {
 
       <fieldset className="editor" disabled={locked}>
         <section className="panel stack">
-          <h2>Media</h2>
+          <div className="row">
+            <h2 className="grow">Media</h2>
+            {!id && !media.length && (
+              <button type="button" onClick={() => setFromStudio(true)}>
+                Choose from Studio
+              </button>
+            )}
+          </div>
           <label
             className="dropzone"
             onDragOver={(e) => e.preventDefault()}
@@ -141,8 +185,8 @@ export function DraftEditor({ id }: { id: number | null }) {
               void addFiles(e.dataTransfer.files);
             }}
           >
-            <input type="file" multiple accept="image/jpeg,image/png,video/mp4,video/quicktime" onChange={(e) => e.target.files && void addFiles(e.target.files)} />
-            <span>Drop images or a video here, or choose files. JPEG, PNG, MP4 or MOV.</span>
+            <input type="file" multiple accept="image/jpeg,image/png,image/gif,video/mp4,video/quicktime" onChange={(e) => e.target.files && void addFiles(e.target.files)} />
+            <span>Drop images, a GIF or a video here, or choose files. JPEG, PNG, GIF, MP4 or MOV.</span>
           </label>
           {media.length > 0 && (
             <ol className="media-strip">

@@ -279,4 +279,7 @@ export const MIGRATIONS: string[] = [
   alter table studio_outputs_new rename to studio_outputs;
   alter table studio_projects add column voice_chars integer not null default 0;
   `,
+  `
+  alter table drafts add column site_captions text not null default '{}';
+  `,
 ];

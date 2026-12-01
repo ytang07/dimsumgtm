@@ -75,7 +75,7 @@ export async function postTarget(deps: PostDeps, targetId: number): Promise<Targ
     const result = await connector.publisher.publish({
       page,
       account: { externalId: acc.external_id, handle: acc.handle, kind: acc.kind },
-      media: draftMedia(db, t.draftId).map((m) => ({ path: m.path, kind: m.kind })),
+      media: draftMedia(db, t.draftId).map((m) => ({ path: m.path, kind: m.kind, mime: m.mime })),
       caption: t.caption,
       title: draft.title ?? undefined,
       signal: new AbortController().signal,

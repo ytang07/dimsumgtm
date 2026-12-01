@@ -8,6 +8,7 @@ export type MediaKind = "image" | "video" | "pdf";
 export const MEDIA_TYPES: Record<string, { kind: MediaKind; ext: string }> = {
   "image/jpeg": { kind: "image", ext: "jpg" },
   "image/png": { kind: "image", ext: "png" },
+  "image/gif": { kind: "image", ext: "gif" },
   "video/mp4": { kind: "video", ext: "mp4" },
   "video/quicktime": { kind: "video", ext: "mov" },
   "application/pdf": { kind: "pdf", ext: "pdf" },
@@ -25,7 +26,7 @@ export interface MediaRow {
 
 export class UnsupportedMediaError extends Error {
   constructor(mime: string) {
-    super(`${mime || "This file type"} isn't supported. Use JPEG, PNG, MP4, MOV or PDF.`);
+    super(`${mime || "This file type"} isn't supported. Use JPEG, PNG, GIF, MP4, MOV or PDF.`);
   }
 }
 

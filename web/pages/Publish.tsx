@@ -184,6 +184,7 @@ export function Publish() {
                 </div>
                 <div className="row post-actions">
                   <a className="button" href={`#/publish/${d.id}`}>Edit and approve</a>
+                  <button type="button" className="quiet danger" onClick={() => confirm("Delete this draft? This can't be undone.") && void act(() => api.del(`/api/drafts/${d.id}`))}>Delete</button>
                 </div>
               </li>
             ))}
