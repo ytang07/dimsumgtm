@@ -15,6 +15,7 @@ import { reviseDiagram } from "./diagrams";
 import { mainSequence, makeDecks } from "./decks";
 import { checkDiagrams, hasSpecs, makeDiagramVideo, makeInfographic, narrate, planDiagrams } from "./formats";
 import { reviseInfographic } from "./infographic";
+import { draftFromOutputs } from "./publish";
 import { BusyError, PLAN_FAILED, exclusive, isBusy, redoSlide, runStage, schedulePreviews, scriptCtx, trackedProvider, type Stage, type StageOpts } from "./runner";
 import { carryKept, reviseSlides, SlidesInput, toSlides, withCredits } from "./script";
 import { zodProblem } from "./tool";
@@ -490,6 +491,20 @@ export async function projectRoutes(app: FastifyInstance, deps: StudioDeps) {
       .header("content-range", `bytes ${start}-${end}/${size}`)
       .header("content-length", end - start + 1)
       .send(createReadStream(out.path, { start, end }));
+  });
+
+  // Publish: the picked files become an unapproved draft, opened in the draft editor to pick accounts, times and approve.
+  app.post<{ Params: { id: string }; Body: { outputIds?: unknown } | undefined }>("/api/studio/projects/:id/draft", async (req, reply) => {
+    const project = getProject(db, Number(req.params.id));
+    if (!project) return reply.code(404).send({ error: "Not found" });
+    const ids = req.body?.outputIds;
+    if (!Array.isArray(ids) || !ids.every((i) => Number.isInteger(i))) return reply.code(400).send({ error: "outputIds must be a list of file ids." });
+    try {
+      return draftFromOutputs(db, deps.config.mediaDir, project, ids as number[]);
+    } catch (err) {
+      if (err instanceof ProjectInputError) return reply.code(400).send({ error: err.message });
+      throw err;
+    }
   });
 
   app.get<{ Params: { id: string } }>("/api/studio/projects/:id/download", async (req, reply) => {

@@ -2,6 +2,7 @@ import { useState } from "react";
 import { api, ApiError, PRESET_LABELS, type Diagram, type Infographic, type Output, type ProjectDetail, type Rule } from "../../api";
 import { ErrorNote } from "../common";
 import { Claims, type PassageLoader } from "./Claims";
+import { PublishButton } from "./PublishButton";
 
 type Props = { project: ProjectDetail; load: PassageLoader; onSavedRules: (rules: Rule[]) => void; onChanged: () => void };
 
@@ -54,7 +55,7 @@ function InfographicSection({ project, info, load, act, locked }: Props & { info
           {pages.map((o) => (
             <figure key={o.id}>
               <a href={fileUrl(project, o)} target="_blank" rel="noreferrer"><img src={fileUrl(project, o)} alt={`Infographic, ${PRESET_LABELS[o.preset]}`} loading="lazy" /></a>
-              <figcaption className="row"><strong>{PRESET_LABELS[o.preset]}</strong><a href={fileUrl(project, o)} download>Download</a></figcaption>
+              <figcaption className="row"><strong>{PRESET_LABELS[o.preset]}</strong><a href={fileUrl(project, o)} download>Download</a><PublishButton projectId={project.id} outputIds={[o.id]} disabled={project.busy} /></figcaption>
             </figure>
           ))}
         </div>
@@ -100,6 +101,7 @@ function DiagramCard({ project, d, load, act, locked }: Props & { d: Diagram; ac
             <div className="row">
               <strong>{PRESET_LABELS[preset]}</strong>
               {pdf && <a className="button" href={fileUrl(project, pdf)} target="_blank" rel="noreferrer">PDF</a>}
+              <PublishButton projectId={project.id} outputIds={slides.map((o) => o.id)} label="Publish slides…" disabled={project.busy} />
             </div>
             <ol className={`slide-strip ${preset}`}>
               {slides.map((o, i) => (
@@ -117,7 +119,7 @@ function DiagramCard({ project, d, load, act, locked }: Props & { d: Diagram; ac
           {media.map((o) => (
             <figure key={o.id}>
               {o.kind === "mp4" ? <video src={fileUrl(project, o)} controls loop muted playsInline preload="metadata" aria-label={`Diagram ${d.n} video, ${PRESET_LABELS[o.preset]}`} /> : <img src={fileUrl(project, o)} alt={`Diagram ${d.n} GIF`} loading="lazy" />}
-              <figcaption className="row"><strong>{o.kind === "mp4" ? PRESET_LABELS[o.preset] : "GIF"}</strong><a href={fileUrl(project, o)} download>Download</a></figcaption>
+              <figcaption className="row"><strong>{o.kind === "mp4" ? PRESET_LABELS[o.preset] : "GIF"}</strong><a href={fileUrl(project, o)} download>Download</a>{o.kind === "mp4" && <PublishButton projectId={project.id} outputIds={[o.id]} disabled={project.busy} />}</figcaption>
               {o.note && <p className="problem">{o.note}</p>}
             </figure>
           ))}

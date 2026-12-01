@@ -3,17 +3,21 @@ import { useCarousel } from "./useCarousel";
 import { api, ApiError, PRESET_FORMATS, PRESET_LABELS, type Output, type PresetId, type Project, type ProjectDetail, type Rule, type Slide } from "../../api";
 import { ErrorNote } from "../common";
 import { PresetPicks } from "./NewProject";
+import { PublishButton } from "./PublishButton";
 
 type Busy = { kind: "redo"; n: number } | { kind: "rerender" | "branch" | "finish" } | null;
 
 // One size of the main carousel, in posting order. Script slides get `slideFooter`; the build-up's slides are marked with their diagram.
-export function CarouselStrip({ project, preset, file, children }: { project: ProjectDetail; preset: PresetId; file: (o: Output) => string; children?: (n: number) => ReactNode }) {
+export function CarouselStrip({ project, preset, file, children, publish }: { project: ProjectDetail; preset: PresetId; file: (o: Output) => string; children?: (n: number) => ReactNode; publish?: boolean }) {
   const entries = useCarousel(project, preset);
   const byId = new Map(project.outputs.map((o) => [o.id, o]));
   if (entries === null) return null;
   return (
     <div className="stack">
-      <h3>{PRESET_LABELS[preset]}</h3>
+      <div className="row">
+        <h3 className="grow">{PRESET_LABELS[preset]}</h3>
+        {publish && entries.length > 0 && <PublishButton projectId={project.id} outputIds={entries.map((e) => e.outputId)} label="Publish carousel…" disabled={project.busy} />}
+      </div>
       {entries.length === 0 ? (
         <p className="faint">Nothing rendered at this size yet. Re-render to make it.</p>
       ) : (
@@ -113,7 +117,7 @@ export function ReviewCheckin(props: {
       </div>
 
       {project.presets.filter((p) => PRESET_FORMATS[p].includes("carousel")).map((preset) => (
-        <CarouselStrip key={preset} project={project} preset={preset} file={file}>
+        <CarouselStrip key={preset} project={project} preset={preset} file={file} publish>
           {(n) => {
             const s = project.slides.find((x) => x.n === n);
             return (
