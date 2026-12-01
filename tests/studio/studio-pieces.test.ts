@@ -60,7 +60,7 @@ describe("Studio pieces for New draft", () => {
     expect(pieces[2]).toMatchObject({ width: 1080, height: 1920, ratio: "9:16", outputIds: [v916], platforms: [{ name: "YouTube Shorts", inPublish: false }] });
     // A GIF reports its own size, and isn't for Instagram.
     expect(pieces[3]).toMatchObject({ kind: "gif", width: 540, height: 675, ratio: "4:5", outputIds: [gif] });
-    expect(pieces[3].platforms).toEqual([{ name: "Instagram", inPublish: false }, { name: "LinkedIn", inPublish: true }]);
+    expect(pieces[3].platforms).toEqual([{ name: "Instagram", inPublish: false }, { name: "LinkedIn", inPublish: true }, { name: "X", inPublish: true }]);
   });
 
   it("writes a caption and an X version from the piece's own text", async () => {

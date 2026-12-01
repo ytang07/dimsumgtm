@@ -24,9 +24,10 @@ const PUBLISH_SITES = ["Instagram", "LinkedIn", "X"];
 const gcd = (a: number, b: number): number => (b ? gcd(b, a % b) : a);
 export const ratioOf = (w: number, h: number) => `${w / gcd(w, h)}:${h / gcd(w, h)}`;
 
-// The sites a Studio size was made for, from its label ("4:5 · Instagram, LinkedIn"). GIFs can't go to Instagram.
+// The sites a Studio size was made for, from its label ("4:5 · Instagram, LinkedIn"). GIFs can't go to Instagram, and are also for X.
 export function platformsFor(preset: PresetId, kind: PieceKind): Platform[] {
   const named = (PRESETS[preset]?.label.split(" · ")[1] ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+  if (kind === "gif" && !named.includes("X")) named.push("X");
   return named.map((name) => ({ name, inPublish: PUBLISH_SITES.includes(name) && !(kind === "gif" && name === "Instagram") }));
 }
 
