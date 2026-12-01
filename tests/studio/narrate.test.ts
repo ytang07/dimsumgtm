@@ -92,3 +92,31 @@ describe("timing to the voice", () => {
     expect(t.hold).toBe(Math.round(6.5 * 30));
   });
 });
+
+describe("voicing: review fixes", () => {
+  it("keeps what was voiced when a later line fails, so a retry doesn't pay twice", async () => {
+    const t = setup("k");
+    let n = 0;
+    const ok = t.deps.tts;
+    t.deps.tts = async (text, o) => {
+      if (++n === 6) throw new Error("ElevenLabs refused the request (429): quota");
+      return ok(text, o);
+    };
+    await expect(voiceDiagrams(t.deps, t.project)).rejects.toThrow(/quota/);
+    expect(getProject(t.db, t.project.id)!.voiceChars).toBe(21 + 11 + 10 + 14 + 21);
+    t.calls.length = 0;
+    t.deps.tts = ok;
+    await voiceDiagrams(t.deps, t.project);
+    expect(t.calls.map((c) => c.text)).toEqual(["First this.", "Then that.", "So that's why."]);
+  });
+
+  it("drops the old voice when voicing is skipped, so no stale audio plays", async () => {
+    const t = setup("k");
+    await voiceDiagrams(t.deps, t.project);
+    saveBrand(t.db, { settings: { voice: { enabled: false } } });
+    await voiceDiagrams(t.deps, t.project, [2]);
+    const [d1, d2] = getDiagrams(t.db, t.project.id);
+    expect(d1.voice).not.toBeNull();
+    expect(d2.voice).toBeNull();
+  });
+});

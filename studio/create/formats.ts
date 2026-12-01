@@ -146,7 +146,7 @@ export async function checkDiagrams(deps: StudioDeps, project: Project, review: 
       if (!fix.length) break;
       setProgress(db, project.id, `Fixing diagram${fix.length === 1 ? "" : "s"} ${fix.map((d) => d.n).join(", ")}`);
       const ctx = scriptCtx(db, project);
-      diagrams = await Promise.all(diagrams.map((d) => (fix.includes(d) ? reviseDiagram(provider, ctx, d, images, problems.get(d.n)!.filter((p) => !reportOnly(p)), vision) : d)));
+      diagrams = await Promise.all(diagrams.map((d) => (fix.includes(d) ? reviseDiagram(provider, ctx, d, images, problems.get(d.n)!.filter((p) => !reportOnly(p)), vision, { keepLines: true }) : d)));
       stills = await renderStills({ diagrams, notes: figureNotes(db, project, diagrams), kit, preset, outDir: staging, motion: getBrand(db).settings.motion, ...resolvers(db) });
       setProgress(db, project.id, "Checking the diagrams");
       problems = await problemsOf(diagrams, stills);

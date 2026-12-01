@@ -15,7 +15,7 @@ import { reviseDiagram } from "./diagrams";
 import { mainSequence, makeDecks } from "./decks";
 import { checkDiagrams, hasSpecs, makeDiagramVideo, makeInfographic, narrate, planDiagrams } from "./formats";
 import { reviseInfographic } from "./infographic";
-import { BusyError, exclusive, isBusy, redoSlide, runStage, schedulePreviews, scriptCtx, trackedProvider, type Stage, type StageOpts } from "./runner";
+import { BusyError, PLAN_FAILED, exclusive, isBusy, redoSlide, runStage, schedulePreviews, scriptCtx, trackedProvider, type Stage, type StageOpts } from "./runner";
 import { carryKept, reviseSlides, SlidesInput, toSlides, withCredits } from "./script";
 import { zodProblem } from "./tool";
 import { checkSlides, headingOf } from "./trace";
@@ -181,9 +181,11 @@ export async function projectRoutes(app: FastifyInstance, deps: StudioDeps) {
       try {
         await planDiagrams(deps, project, null);
         setStale(db, project.id, false);
-        setProgress(db, project.id, null);
+        // Clears only planning's own messages, not, say, a previews note.
+        const now = getProject(db, project.id)?.progress ?? "";
+        if (now.startsWith("Planning the diagrams")) setProgress(db, project.id, null);
       } catch (err) {
-        setProgress(db, project.id, `Planning the diagrams failed: ${(err as Error).message || String(err)}`);
+        setProgress(db, project.id, `${PLAN_FAILED}${(err as Error).message || String(err)}`);
       }
     }).catch(() => {});
     return { ...getProject(db, project.id)!, busy: true };

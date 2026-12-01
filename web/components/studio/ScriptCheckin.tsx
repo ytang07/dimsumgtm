@@ -39,6 +39,8 @@ export function ScriptCheckin(props: {
   const [saveError, setSaveError] = useState<string | null>(null);
   const [flagged, setFlagged] = useState<{ n: number; claim: string }[]>([]);
   const [comment, setComment] = useState("");
+  // Unsaved narration lines: Approve waits, so the old lines aren't voiced by mistake.
+  const [narrationDirty, setNarrationDirty] = useState(false);
 
   const rows = draft ?? toRows(project.slides);
   const dirty = draft !== null;
@@ -111,7 +113,7 @@ export function ScriptCheckin(props: {
           <h2 id="checkin-2">Check-in 2 · Script</h2>
           <p className="muted">Edit any line, reorder, cut or add slides, or comment in words. Expand a claim to see where it comes from.</p>
         </div>
-        <button type="button" className="primary" disabled={locked || dirty} onClick={() => void approve()} title={dirty ? "Save or discard your edits first" : undefined}>
+        <button type="button" className="primary" disabled={locked || dirty || narrationDirty} onClick={() => void approve()} title={dirty || narrationDirty ? "Save or discard your edits first" : undefined}>
           {busy === "approve" ? "Approving…" : "Approve"}
         </button>
       </div>
@@ -184,7 +186,7 @@ export function ScriptCheckin(props: {
           {dirty && <span className="faint">Save or discard your edits before commenting.</span>}
         </div>
       </div>
-      <NarrationReview project={project} disabled={busy !== null || dirty} onChanged={props.onApproved} />
+      <NarrationReview project={project} disabled={busy !== null} onChanged={props.onApproved} onDirty={setNarrationDirty} />
     </section>
   );
 }

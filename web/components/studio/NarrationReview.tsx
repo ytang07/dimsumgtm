@@ -1,15 +1,18 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api, type Diagram, type ProjectDetail } from "../../api";
 import { ErrorNote } from "../common";
 
 // One diagram's narration at check-in 2: each line Yujian will speak, editable, with StoryScope's notes. Nothing is voiced until Approve.
-function DiagramNarration({ project, d, disabled, onSaved }: { project: ProjectDetail; d: Diagram; disabled: boolean; onSaved: () => void }) {
+function DiagramNarration({ project, d, disabled, onSaved, onDirty }: { project: ProjectDetail; d: Diagram; disabled: boolean; onSaved: () => void; onDirty: (n: number, dirty: boolean) => void }) {
   const n = d.narration;
   const [lines, setLines] = useState<string[]>([n.intro, ...n.steps, n.outro]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const original = [n.intro, ...n.steps, n.outro];
   const changed = lines.some((l, i) => l !== original[i]);
+  // Unsaved lines hold back Approve, so nothing is voiced from the old text.
+  useEffect(() => onDirty(d.n, changed), [changed]);
+  useEffect(() => () => onDirty(d.n, false), []);
   const words = (t: string) => t.trim().split(/\s+/).filter(Boolean).length;
   const limit = (i: number) => (i === 0 || i === lines.length - 1 ? 35 : 40);
   const label = (i: number) => (i === 0 ? "Intro, over the title card" : i === lines.length - 1 ? "Outro, over the finished diagram" : `Step ${i}: ${d.steps[i - 1]?.caption ?? ""}`);
@@ -57,9 +60,18 @@ function DiagramNarration({ project, d, disabled, onSaved }: { project: ProjectD
 }
 
 /** Check-in 2's narration panel: what Yujian will say over each diagram video, reviewed before anything is voiced. */
-export function NarrationReview({ project, disabled, onChanged }: { project: ProjectDetail; disabled: boolean; onChanged: () => void }) {
+export function NarrationReview({ project, disabled, onChanged, onDirty }: { project: ProjectDetail; disabled: boolean; onChanged: () => void; onDirty: (dirty: boolean) => void }) {
   const [error, setError] = useState<string | null>(null);
+  const dirtyDiagrams = useRef(new Set<number>());
+  const markDirty = (n: number, dirty: boolean) => {
+    if (dirty) dirtyDiagrams.current.add(n);
+    else dirtyDiagrams.current.delete(n);
+    onDirty(dirtyDiagrams.current.size > 0);
+  };
+  const planFailed = !project.busy && project.progress?.startsWith("Planning the diagrams failed") ? project.progress : null;
   const replan = async () => {
+    const mine = project.diagrams.some((d) => d.narration.edited.some(Boolean));
+    if (mine && !confirm("Planning again replaces the diagrams and every narration line, including the ones you wrote. Plan again?")) return;
     setError(null);
     try {
       await api.post(`/api/studio/projects/${project.id}/diagrams/plan`);
@@ -74,7 +86,7 @@ export function NarrationReview({ project, disabled, onChanged }: { project: Pro
     <section className="stack" aria-labelledby="narration">
       <h3 id="narration">Diagrams and narration</h3>
       <p className="muted">What you'll say over each diagram video, in your cloned voice. Edit any line; nothing is voiced until you approve.</p>
-      <ErrorNote error={error} />
+      <ErrorNote error={error ?? planFailed} />
       {project.derivedStale && (
         <div className="notice warn row">
           <span className="grow">The script changed since these diagrams and their narration were planned.</span>
@@ -90,7 +102,7 @@ export function NarrationReview({ project, disabled, onChanged }: { project: Pro
         </div>
       ) : (
         <ol className="stack">
-          {project.diagrams.map((d) => <DiagramNarration key={`${d.n}:${d.narration.intro}:${d.narration.steps.join("|")}:${d.narration.outro}`} project={project} d={d} disabled={disabled || project.busy} onSaved={onChanged} />)}
+          {project.diagrams.map((d) => <DiagramNarration key={`${d.n}:${d.narration.intro}:${d.narration.steps.join("|")}:${d.narration.outro}`} project={project} d={d} disabled={disabled || project.busy} onSaved={onChanged} onDirty={markDirty} />)}
         </ol>
       )}
     </section>

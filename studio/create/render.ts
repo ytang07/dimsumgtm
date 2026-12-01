@@ -162,12 +162,16 @@ export const GIF_LIMIT = 15 * 1024 * 1024;
 const MP4_SHARE = 0.8;
 
 // The diagrams laid out for this preset's frame, with what the brand needs, as DiagramVideo props.
+// A voice plays only when it matches the diagram's current lines: one recording per line, each saying exactly that line.
+const currentLines = (d: Diagram) => [d.narration.intro, ...d.narration.steps, d.narration.outro];
+export const voiceMatches = (d: Diagram) => !!d.voice && d.voice.segments.length === d.steps.length + 2 && d.voice.segments.every((x, i) => x.text === currentLines(d)[i]);
+
 // The narration lines' audio, served to the page under stable keys.
 const voiceFiles = (diagrams: Diagram[]) => new Map(diagrams.flatMap((d) => (d.voice?.segments ?? []).flatMap((x, i) => (x.file ? [[`voice-${d.n}-${i}${extname(x.file)}`, x.file] as [string, string]] : []))));
 
 async function videoProps(input: DiagramInput, brand: SlideProps["brand"], extra: Pick<DiagramVideoProps, "fps" | "outro" | "still" | "credits">, only?: number[], url?: (key: string) => string): Promise<DiagramVideoProps> {
   const size = { width: PRESETS[input.preset].width, height: PRESETS[input.preset].height };
-  const audio = (d: Diagram) => (url && d.voice ? d.voice.segments.map((x, i) => (x.file ? url(`voice-${d.n}-${i}${extname(x.file)}`) : null)) : null);
+  const audio = (d: Diagram) => (url && voiceMatches(d) ? d.voice!.segments.map((x, i) => (x.file ? url(`voice-${d.n}-${i}${extname(x.file)}`) : null)) : null);
   const picked = (only ?? input.diagrams.map((_, i) => i)).map((i) => ({ d: input.diagrams[i], note: input.notes[i] ?? null, audio: audio(input.diagrams[i]) }));
   const diagrams = await Promise.all(picked.map(async (x) => ({ ...x, laid: await layoutDiagram(x.d, size) })));
   return { diagrams, brand, preset: size, motion: input.motion, ...extra };
@@ -193,7 +197,7 @@ export const renderDiagramVideo: DiagramVideoFn = (input, gifLimit = GIF_LIMIT) 
     await renderMedia({ ...video, serveUrl, codec: "h264", outputLocation: mp4, puppeteerInstance: browser, onProgress: report(0, input.gif ? MP4_SHARE : 1) });
     // The narration on its own: the same video's sound, without the outro card.
     let mp3: string | null = null;
-    if (input.mp3 && input.diagrams.some((d) => d.voice?.segments.some((x) => x.file))) {
+    if (input.mp3 && input.diagrams.some((d) => voiceMatches(d) && d.voice!.segments.some((x) => x.file))) {
       mp3 = join(input.outDir, `${input.name ?? input.preset}.mp3`);
       const sound = await media(await videoProps(input, brand, { fps: MP4_FPS, outro: false }, undefined, url));
       await renderMedia({ ...sound, serveUrl, codec: "mp3", outputLocation: mp3, puppeteerInstance: browser });

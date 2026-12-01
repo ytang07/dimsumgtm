@@ -19,6 +19,8 @@ import type { FitReport, RenderedSlide, RenderInput } from "./render";
 import { CHECK_SOURCE, deterministicIssues, reportOnly, reviewSlides, type Problem } from "./review";
 import { reviseSlides, RevisionRefusedError, writeScript, type ScriptCtx } from "./script";
 
+export const PLAN_FAILED = "Planning the diagrams failed: ";
+
 export type Stage = "angles" | "script" | "render" | "derive" | "produce";
 // rerender: a re-render at check-in 3, which re-makes the formats from their existing specs instead of planning them again.
 export type StageOpts = { feedback?: { comment: string; previous: Angle[] }; note?: string; rerender?: boolean };
@@ -105,11 +107,17 @@ async function script(deps: StudioDeps, project: Project, opts: StageOpts) {
   if (!project.chosenAngle) throw new Error("Pick an angle first.");
   saveSlides(db, project.id, await writeScript(trackedProvider(deps, project.id), scriptCtx(db, project, opts.note), project.chosenAngle));
   // The diagrams and their narration are planned with the script, so Yujian reviews the narration at the same check-in.
+  // A planning failure keeps the script: check-in 2 says so and offers to plan them again.
+  let failure: string | undefined;
   if (project.formats.diagram) {
-    await planDiagrams(deps, project, null);
-    setStale(db, project.id, false);
+    try {
+      await planDiagrams(deps, project, null);
+      setStale(db, project.id, false);
+    } catch (err) {
+      failure = `${PLAN_FAILED}${(err as Error).message || String(err)}`;
+    }
   }
-  setState(db, project.id, "script");
+  setState(db, project.id, "script", { progress: failure });
   schedulePreviews(deps, project.id);
 }
 

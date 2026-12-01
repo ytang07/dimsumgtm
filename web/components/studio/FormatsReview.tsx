@@ -212,7 +212,12 @@ export function FormatsReview(props: Props) {
       props.onChanged();
     }
   };
-  const derive = () => act(async () => void (await api.post(`/api/studio/projects/${project.id}/derive`)));
+  const derive = () => {
+    // Update plans the diagrams and their narration again and voices it straight away, so say so first.
+    const voiced = project.diagrams.some((d) => d.voice);
+    if (voiced && !confirm("This plans the diagrams and their narration again from the current script and voices the new narration right away (your own lines are replaced, and ElevenLabs credits are spent). To review the narration first, redo a diagram with a comment instead. Go ahead?")) return;
+    return act(async () => void (await api.post(`/api/studio/projects/${project.id}/derive`)));
+  };
   const wants = project.formats.infographic || project.formats.diagram;
   const planned = !!project.infographic || project.diagrams.length > 0;
   // A video of all the diagrams together, from before each diagram got its own.

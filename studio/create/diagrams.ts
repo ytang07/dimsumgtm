@@ -245,27 +245,58 @@ export async function deriveDiagrams(provider: ModelProvider, ctx: ScriptCtx, sl
   return out;
 }
 
-// Rewrites one diagram to fix `problems` (from its render and review, or Yujian's comment), keeping its number and its figure.
-export async function reviseDiagram(provider: ModelProvider, ctx: ScriptCtx, d: Diagram, images: SourceImage[], problems: string[], vision: boolean): Promise<Diagram> {
-  const { n: _n, issues: _issues, ...current } = d;
+// A step is "the same" when it shows the same caption, boxes and arrows.
+const stepKey = (st: Diagram["steps"][number]) => JSON.stringify([st.caption, st.nodeIds, st.edgeIds]);
+
+/**
+ * Rewrites one diagram to fix `problems` (from its render and review, or Yujian's comment), keeping its number and its figure.
+ * Narration: Yujian's own lines always stay (intro to intro, outro to outro, a step's line to the step with the same caption).
+ * With `keepLines` (an automatic fix round), every reviewed line of a step that didn't change stays too, so nothing is voiced again
+ * for nothing; otherwise (a redo from his comment) the new lines are taken and given the StoryScope pass.
+ */
+export async function reviseDiagram(provider: ModelProvider, ctx: ScriptCtx, d: Diagram, images: SourceImage[], problems: string[], vision: boolean, opts: { keepLines?: boolean } = {}): Promise<Diagram> {
+  const { n: _n, issues: _issues, voice: _voice, ...rest } = d;
+  // The model sees the diagram and its narration, not local file paths or the review's notes.
+  const current = { ...rest, narration: { intro: d.narration.intro, steps: d.narration.steps, outro: d.narration.outro }, steps: rest.steps.map(({ claim, ...st }) => ({ ...st, passageIds: claim.passageIds })) };
   const next = await writeOne(provider, ctx, { title: d.title, sourceImageId: d.sourceImageId, focus: d.title }, images, vision, [
     "",
-    `The current diagram:\n${JSON.stringify({ ...current, steps: current.steps.map(({ claim, ...s }) => ({ ...s, passageIds: claim.passageIds })) }, null, 1)}`,
+    `The current diagram:\n${JSON.stringify(current, null, 1)}`,
     "",
     `Change it to address these, and keep everything else as it is:\n${problems.map((p) => `- ${p}`).join("\n")}`,
   ]);
   // A caption Yujian kept stays kept while its words are unchanged.
   const kept = new Map(d.steps.filter((s) => s.claim.status === "kept").map((s) => [s.caption, s.claim]));
   const answerClaim = d.answerClaim.status === "kept" && d.answerClaim.text === next.answer ? d.answerClaim : next.answerClaim;
-  // Lines Yujian wrote himself stay when the steps line up; the voice comes along, so unchanged lines aren't voiced again.
-  const sameShape = next.steps.length === d.steps.length;
-  const old = [d.narration.intro, ...d.narration.steps, d.narration.outro];
-  const fresh = [next.narration.intro, ...next.narration.steps, next.narration.outro];
-  const keep = (i: number) => d.narration.edited[i] && (sameShape || i === 0);
-  const merged = fresh.map((t, i) => (keep(i) ? old[i] : t));
-  const edited = merged.map((_, i) => keep(i));
-  const narration = { ...next.narration, intro: merged[0], steps: merged.slice(1, -1), outro: merged.at(-1)!, edited };
-  return { ...next, n: d.n, placeAfter: d.placeAfter, answerClaim, narration, voice: d.voice, steps: next.steps.map((s) => (kept.has(s.caption) ? { ...s, claim: kept.get(s.caption)! } : s)) };
+
+  const old = d.narration;
+  const oldStep = new Map(d.steps.map((st, i) => [stepKey(st), i]));
+  const byCaption = new Map(d.steps.map((st, i) => [st.caption, i]));
+  const pick = (mine: boolean, keep: boolean, was: string, fresh: string) => (mine || keep ? was : fresh);
+  const intro = pick(old.edited[0], !!opts.keepLines, old.intro, next.narration.intro);
+  const outro = pick(old.edited.at(-1)!, !!opts.keepLines, old.outro, next.narration.outro);
+  const stepLines = next.steps.map((st, i) => {
+    const same = oldStep.get(stepKey(st));
+    const sameCaption = byCaption.get(st.caption);
+    if (sameCaption != null && old.edited[sameCaption + 1]) return { text: old.steps[sameCaption], mine: true };
+    if (opts.keepLines && same != null) return { text: old.steps[same], mine: false };
+    return { text: next.narration.steps[i], mine: false };
+  });
+  const revised: Diagram = {
+    ...next,
+    n: d.n,
+    placeAfter: d.placeAfter,
+    answerClaim,
+    voice: d.voice,
+    steps: next.steps.map((s) => (kept.has(s.caption) ? { ...s, claim: kept.get(s.caption)! } : s)),
+    narration: {
+      intro,
+      steps: stepLines.map((x) => x.text),
+      outro,
+      edited: [old.edited[0], ...stepLines.map((x) => x.mine), old.edited.at(-1)!],
+      notes: opts.keepLines ? old.notes : [],
+    },
+  };
+  return opts.keepLines ? revised : reviewNarration(provider, ctx, revised);
 }
 
 const ReviewArgs = z.object({

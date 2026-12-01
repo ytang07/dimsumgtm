@@ -875,3 +875,22 @@ describe("voicing the diagram videos", () => {
     expect(t.formats.voiced.slice(before)).toEqual(["And the errors fell, a lot."]);
   });
 });
+
+describe("voiceover: review fixes", () => {
+  it("a diagram planning failure at the Script stage keeps the script and says what happened", async () => {
+    const t = await setup({ plan_diagrams: [[call("plan_diagrams", {})]] }, { formats: { carousel: true, infographic: false, diagram: true } });
+    const p = await t.get();
+    expect(p.state).toBe("script");
+    expect(p.slides).toHaveLength(4);
+    expect(p.diagrams).toEqual([]);
+    expect(p.progress).toMatch(/^Planning the diagrams failed: /);
+  });
+
+  it("a failed re-plan at check-in 2 is reported, and a good one clears only its own message", async () => {
+    const t = await setup({ plan_diagrams: [[call("plan_diagrams", {})]] }, { formats: { carousel: true, infographic: false, diagram: true } });
+    t.db.prepare("update studio_projects set progress = 'Previews failed: x' where id = ?").run(t.id);
+    await t.post("/diagrams/plan");
+    await whenIdle(t.id);
+    expect((await t.get()).progress).toMatch(/^Planning the diagrams failed: /);
+  });
+});

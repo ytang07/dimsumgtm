@@ -174,6 +174,34 @@ describe("narration", () => {
   });
 });
 
+describe("revisions and narration", () => {
+  const base = async () => {
+    const d = (await deriveDiagrams(scriptedProvider([[plan([{ title: "L", sourceImageId: null, focus: "f" }])], [call("write_diagram", loop({ intro: "Why?", outro: "So.", steps: loop().steps.map((st, i) => ({ ...st, narration: `Line ${i + 1}.` })) }))], [call("review_narration", {})]]), ctx, slides, images, null, true))[0];
+    return { ...d, voice: { voiceId: "v", modelId: "m", segments: [{ text: "Why?", file: "/secret/path/a.mp3", seconds: 1 }] }, narration: { ...d.narration, notes: ["a note"] } };
+  };
+  const reworded = (extra: Record<string, unknown> = {}) => loop({ intro: "Why, really?", outro: "So, then.", steps: loop().steps.map((st, i) => ({ ...st, narration: `Reworded ${i + 1}.` })), ...extra });
+
+  it("a fix round keeps the reviewed lines of steps that didn't change", async () => {
+    const d = await base();
+    const fixed = await reviseDiagram(scriptedProvider([[call("write_diagram", reworded())]]), ctx, d, images, ["Labels are cramped."], true, { keepLines: true });
+    expect([fixed.narration.intro, ...fixed.narration.steps, fixed.narration.outro]).toEqual(["Why?", "Line 1.", "Line 2.", "So."]);
+  });
+
+  it("a redo takes the new lines, but never Yujian's own, even when the steps change", async () => {
+    const d = await base();
+    const mine = { ...d, narration: { ...d.narration, outro: "My own close.", steps: ["Line 1.", "My own step 2."], edited: [false, false, true, true] } };
+    const three = reworded({ steps: [...loop().steps.map((st, i) => ({ ...st, narration: `Reworded ${i + 1}.` })), { nodeIds: ["o"], edgeIds: [], caption: "Then it observes.", passageIds: [11], narration: "Reworded 3." }] });
+    const provider = scriptedProvider([[call("write_diagram", three)], [call("review_narration", {})]]);
+    const r = await reviseDiagram(provider, ctx, mine, images, ["Stronger close."], true);
+    expect(r.narration.outro).toBe("My own close.");
+    expect(r.narration.steps).toEqual(["Reworded 1.", "My own step 2.", "Reworded 3."]);
+    expect(r.narration.edited).toEqual([false, false, true, false, true]);
+    const sent = JSON.stringify(provider.requests[0]);
+    expect(sent).not.toContain("/secret/path");
+    expect(sent).not.toContain("a note");
+  });
+});
+
 describe("style rules", () => {
   it("planning and writing diagrams both follow the style guide, including how animations tell their story", async () => {
     const rule = "Animations: show why the problem matters, ask one clear question, reveal evidence, then answer it before the next question.";

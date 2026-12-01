@@ -148,13 +148,18 @@ describe("rendering diagrams", () => {
       return p;
     };
     const segments = [tone("intro.mp3", 1.5), tone("s1.mp3", 1), tone("s2.mp3", 1), tone("outro.mp3", 1)].map((file, i) => ({ text: `line ${i}`, file, seconds: [1.5, 1, 1, 1][i] }));
-    const voicedLoop = { ...loop, voice: { voiceId: "v", modelId: "m", segments } };
+    // The voice plays only when it says the diagram's current lines.
+    const voicedLoop = { ...loop, narration: { intro: "line 0", steps: ["line 1", "line 2"], outro: "line 3", edited: [false, false, false, false], notes: [] }, voice: { voiceId: "v", modelId: "m", segments } };
     const r = await renderDiagramVideo({ diagrams: [voicedLoop], notes: [null], kit: DEFAULT_KIT, preset: "carousel-4x5", outDir: join(outDir, "voiced"), motion: fast, resolveAsset: noAssets, gif: false, mp3: true, name: "voiced" });
     const streams = execFileSync(ffprobe, ["-v", "error", "-show_entries", "stream=codec_type", "-of", "csv=p=0", r.mp4], { env }).toString().trim().split("\n");
     expect(streams).toContain("audio");
     expect(r.mp3).toBe(join(outDir, "voiced", "voiced.mp3"));
     const secs = Number(execFileSync(ffprobe, ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", r.mp3!], { env }).toString());
     expect(secs).toBeGreaterThan(4);
+
+    // A voice for other lines (stale) isn't played.
+    const stale = await renderDiagramVideo({ diagrams: [{ ...voicedLoop, narration: { ...voicedLoop.narration, outro: "a new close" } }], notes: [null], kit: DEFAULT_KIT, preset: "carousel-4x5", outDir: join(outDir, "stale"), motion: fast, resolveAsset: noAssets, gif: false, mp3: true, name: "stale" });
+    expect(execFileSync(ffprobe, ["-v", "error", "-show_entries", "stream=codec_type", "-of", "csv=p=0", stale.mp4], { env }).toString()).not.toContain("audio");
   }, 300_000);
 
   it("keeps a GIF that's still too big after the smaller size, with a note", async () => {
