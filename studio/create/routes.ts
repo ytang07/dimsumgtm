@@ -17,7 +17,7 @@ import { checkDiagrams, hasSpecs, makeDiagramVideo, makeInfographic, narrate, pl
 import { reviseInfographic } from "./infographic";
 import { draftFromOutputs } from "./publish";
 import { listPieces } from "./pieces";
-import { pieceContent, writeCaption } from "./caption";
+import { pieceContent, scriptCaption, writeCaption } from "./caption";
 import { BusyError, PLAN_FAILED, exclusive, isBusy, projectDir, redoSlide, runStage, schedulePreviews, scriptCtx, trackedProvider, type Stage, type StageOpts } from "./runner";
 import { carryKept, reviseSlides, SlidesInput, toSlides, withCredits } from "./script";
 import { zodProblem } from "./tool";
@@ -522,7 +522,10 @@ export async function projectRoutes(app: FastifyInstance, deps: StudioDeps) {
   // Publish → New draft → Choose from Studio: every project's postable pieces, tagged with size and the sites they were made for.
   app.get("/api/studio/pieces", async () =>
     listProjects(db)
-      .map((p) => ({ projectId: p.id, title: p.title, updatedAt: p.updatedAt, pieces: listPieces(db, p) }))
+      .map((p) => {
+        const text = { slides: getSlides(db, p.id), infographic: getInfographic(db, p.id), diagrams: getDiagrams(db, p.id) };
+        return { projectId: p.id, title: p.title, updatedAt: p.updatedAt, pieces: listPieces(db, p).map((piece) => ({ ...piece, suggested: scriptCaption(p, piece, text) })) };
+      })
       .filter((p) => p.pieces.length),
   );
 

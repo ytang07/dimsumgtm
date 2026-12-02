@@ -32,6 +32,24 @@ export function DraftEditor({ id }: { id: number | null }) {
   const [busy, setBusy] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(!id);
   const [fromStudio, setFromStudio] = useState(false);
+  const [generating, setGenerating] = useState(false);
+  const studio = existing.data?.studio ?? null;
+  // Drafts made from Studio can have their caption written again by the project's model.
+  const generate = async () => {
+    if (!studio) return;
+    if (caption.trim() && !confirm("Replace the caption and the X caption with a newly generated one?")) return;
+    setGenerating(true);
+    setError(null);
+    try {
+      const r = await api.post<{ caption: string; xCaption: string }>(`/api/studio/projects/${studio.projectId}/caption`, { key: studio.key });
+      setCaption(r.caption);
+      setOverrides((o) => ({ ...o, x: r.xCaption }));
+    } catch (e) {
+      setError(e instanceof ApiError && e.status === 404 ? "The Studio project this draft came from was deleted, so its caption can't be generated." : (e as Error).message);
+    } finally {
+      setGenerating(false);
+    }
+  };
 
   useEffect(() => {
     const d = existing.data;
@@ -206,7 +224,14 @@ export function DraftEditor({ id }: { id: number | null }) {
         </section>
 
         <section className="panel stack">
-          <h2>Caption</h2>
+          <div className="row">
+            <h2 className="grow">Caption</h2>
+            {studio && (
+              <button type="button" disabled={generating || !!busy} onClick={() => void generate()}>
+                {generating ? "Generating…" : "Generate caption"}
+              </button>
+            )}
+          </div>
           <textarea className="caption" value={caption} onChange={(e) => setCaption(e.target.value)} placeholder="Write the caption" rows={6} />
           {livePreview.map(({ site, text, len, issues }) => (
             <div key={site} className="site-caption">

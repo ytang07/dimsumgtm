@@ -179,6 +179,7 @@ export interface Draft {
   caption: string;
   title: string | null;
   siteCaptions: Partial<Record<PostSite, string>>;
+  studio: { projectId: number; key: string } | null;
   media: MediaItem[];
   targets: Target[];
   approvedAt: number | null;

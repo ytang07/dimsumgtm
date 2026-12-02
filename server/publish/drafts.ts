@@ -15,6 +15,8 @@ export interface DraftInput {
   mediaIds: number[];
   /** Per-site captions kept on the draft itself, so they last before any account is picked. A target's own override wins. */
   siteCaptions?: Partial<Record<Site, string>>;
+  /** The Studio piece the draft was made from, kept so its caption can be generated again. Set on create only. */
+  studio?: { projectId: number; key: string };
   targets: { accountId: number; scheduledAt: number; captionOverride?: string }[];
 }
 
@@ -43,6 +45,7 @@ export interface DraftView {
   caption: string;
   title: string | null;
   siteCaptions: Partial<Record<Site, string>>;
+  studio: { projectId: number; key: string } | null;
   media: Omit<MediaRow, "path">[];
   targets: TargetView[];
   approvedAt: number | null;
@@ -107,6 +110,7 @@ export function getDraft(db: Db, id: number): DraftView | undefined {
     caption: d.caption,
     title: d.title,
     siteCaptions: JSON.parse(d.site_captions ?? "{}"),
+    studio: d.studio_project_id != null && d.studio_piece_key ? { projectId: d.studio_project_id, key: d.studio_piece_key } : null,
     media: mediaOf(db, id).map(publicMedia),
     targets: (db.prepare(`${TARGET_SELECT} where t.draft_id = ? order by t.scheduled_at, t.id`).all(id) as any[]).map(toTarget),
     approvedAt: d.approved_at,
@@ -147,7 +151,9 @@ export function createDraft(db: Db, input: DraftInput): DraftView {
   validate(db, input);
   const id = db.transaction(() => {
     const id = Number(
-      db.prepare("insert into drafts (caption, title, site_captions) values (?, ?, ?)").run(input.caption, input.title?.trim() || null, siteCaptionsJson(input)).lastInsertRowid,
+      db
+        .prepare("insert into drafts (caption, title, site_captions, studio_project_id, studio_piece_key) values (?, ?, ?, ?, ?)")
+        .run(input.caption, input.title?.trim() || null, siteCaptionsJson(input), input.studio?.projectId ?? null, input.studio?.key ?? null).lastInsertRowid,
     );
     writeParts(db, id, input);
     return id;

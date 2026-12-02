@@ -4,7 +4,9 @@ import type { Db } from "../../server/db/client";
 import { createDraft, type DraftView } from "../../server/publish/drafts";
 import { saveMedia } from "../../server/publish/media";
 import type { Project } from "../types";
-import { getOutputFiles, ProjectInputError } from "./projects";
+import { scriptCaption } from "./caption";
+import { listPieces } from "./pieces";
+import { getDiagrams, getInfographic, getOutputFiles, getSlides, ProjectInputError } from "./projects";
 
 // What each Studio file becomes in a post. PDFs and MP3s aren't taken by the posting sites' composers.
 const POSTABLE: Record<string, string> = { png: "image/png", infographic: "image/png", "diagram-slide": "image/png", "diagram-still": "image/png", mp4: "video/mp4", gif: "image/gif" };
@@ -31,7 +33,16 @@ export function draftFromOutputs(
     return o;
   });
   const media = picked.map((o) => saveMedia(db, mediaDir, readFileSync(o.path), POSTABLE[o.kind], basename(o.path)));
-  const caption = text.caption?.trim() ? text.caption : (project.chosenAngle?.hook ?? "");
-  const siteCaptions = text.xCaption?.trim() ? { x: text.xCaption } : {};
-  return createDraft(db, { caption, siteCaptions, mediaIds: media.map((m) => m.id), targets: [] });
+  // The piece these files make up (the first file decides), so the draft starts from its script and can be regenerated.
+  const piece = listPieces(db, project).find((p) => p.outputIds.includes(outputIds[0]));
+  const script = scriptCaption(project, piece, { slides: getSlides(db, project.id), infographic: getInfographic(db, project.id), diagrams: getDiagrams(db, project.id) });
+  const caption = text.caption?.trim() ? text.caption : script.caption;
+  const xCaption = text.xCaption?.trim() ? text.xCaption : script.xCaption;
+  return createDraft(db, {
+    caption,
+    siteCaptions: xCaption ? { x: xCaption } : {},
+    studio: piece ? { projectId: project.id, key: piece.key } : undefined,
+    mediaIds: media.map((m) => m.id),
+    targets: [],
+  });
 }

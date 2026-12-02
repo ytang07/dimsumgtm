@@ -54,6 +54,7 @@ describe("Studio pieces for New draft", () => {
     const pieces = list[0].pieces;
     expect(pieces.map((p: any) => p.label)).toEqual(["Carousel", "Diagram 1 video", "Diagram 1 video", "Diagram 1 GIF"]);
 
+    expect(pieces[3].suggested).toEqual({ caption: "Why agents forget\n\nThe agent writes notes\n\nNotes outlive the context", xCaption: "Why agents forget" });
     expect(pieces[0]).toMatchObject({ kind: "carousel", width: 1080, height: 1350, ratio: "4:5", outputIds: [s1, s2] });
     expect(pieces[0].platforms).toEqual([{ name: "Instagram", inPublish: true }, { name: "LinkedIn", inPublish: true }]);
     expect(pieces[1]).toMatchObject({ preset: "carousel-3x4", ratio: "3:4", outputIds: [v34], platforms: [{ name: "RedNote", inPublish: false }] });
@@ -104,7 +105,9 @@ describe("Studio pieces for New draft", () => {
     expect(res.statusCode).toBe(200);
     const [a, b] = res.json();
     expect(a).toMatchObject({ status: "draft", caption: "Carousel words", siteCaptions: { x: "Short words" }, targets: [] });
-    expect(b).toMatchObject({ caption: "Agents need memory", siteCaptions: {} });
+    // With no caption given, the draft starts from the piece's script and remembers the piece.
+    expect(b).toMatchObject({ caption: "Why agents forget\n\nThe agent writes notes\n\nNotes outlive the context", siteCaptions: { x: "Why agents forget" }, studio: { projectId: project, key: `${project}:gif:${gif}` } });
+    expect(a.studio).toEqual({ projectId: project, key: `${project}:carousel:carousel-4x5` });
     expect(b.media.map((m: any) => m.mime)).toEqual(["image/gif"]);
     expect((await app.inject(`/api/drafts/${a.id}`)).json().siteCaptions).toEqual({ x: "Short words" });
   });

@@ -282,4 +282,8 @@ export const MIGRATIONS: string[] = [
   `
   alter table drafts add column site_captions text not null default '{}';
   `,
+  `
+  alter table drafts add column studio_project_id integer;
+  alter table drafts add column studio_piece_key text;
+  `,
 ];

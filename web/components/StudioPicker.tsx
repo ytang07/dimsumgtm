@@ -5,7 +5,7 @@ import { go, useApi } from "../hooks";
 import { ErrorNote } from "./common";
 
 interface Platform { name: string; inPublish: boolean }
-interface Piece { key: string; kind: "carousel" | "infographic" | "video" | "gif" | "slides"; label: string; width: number; height: number; ratio: string; platforms: Platform[]; outputIds: number[] }
+interface Piece { key: string; kind: "carousel" | "infographic" | "video" | "gif" | "slides"; label: string; width: number; height: number; ratio: string; platforms: Platform[]; outputIds: number[]; suggested: { caption: string; xCaption: string } }
 interface ProjectPieces { projectId: number; title: string; updatedAt: number; pieces: Piece[] }
 interface Picked { projectId: number; piece: Piece; caption: string; xCaption: string; generating: boolean; error: string | null }
 
@@ -20,7 +20,7 @@ export function StudioPicker({ onCancel }: { onCancel: () => void }) {
 
   const isPicked = (key: string) => picked.some((p) => p.piece.key === key);
   const toggle = (projectId: number, piece: Piece) =>
-    setPicked((ps) => (isPicked(piece.key) ? ps.filter((p) => p.piece.key !== piece.key) : [...ps, { projectId, piece, caption: "", xCaption: "", generating: false, error: null }]));
+    setPicked((ps) => (isPicked(piece.key) ? ps.filter((p) => p.piece.key !== piece.key) : [...ps, { projectId, piece, caption: piece.suggested.caption, xCaption: piece.suggested.xCaption, generating: false, error: null }]));
   const patch = (key: string, change: Partial<Picked>) => setPicked((ps) => ps.map((p) => (p.piece.key === key ? { ...p, ...change } : p)));
 
   const generate = async (p: Picked) => {
@@ -101,7 +101,7 @@ export function StudioPicker({ onCancel }: { onCancel: () => void }) {
       {picked.length > 0 && (
         <section className="panel stack">
           <h2>Captions</h2>
-          <p className="faint">Write a caption, or generate one from the piece and its project. If you leave it empty, the project's hook is used. You can still edit it in each draft.</p>
+          <p className="faint">Each caption starts from the piece's script. Edit it, or generate a fresh one with the project's model. You can still change it in each draft.</p>
           {picked.map((p) => {
             const xLen = xLength(p.xCaption);
             return (
@@ -111,7 +111,7 @@ export function StudioPicker({ onCancel }: { onCancel: () => void }) {
                     {projects.find((x) => x.projectId === p.projectId)?.title} · {p.piece.label} · {p.piece.ratio}
                   </strong>
                   <button type="button" disabled={p.generating || busy} onClick={() => void generate(p)}>
-                    {p.generating ? "Generating…" : p.caption ? "Generate again" : "Generate caption"}
+                    {p.generating ? "Generating…" : "Generate caption"}
                   </button>
                 </div>
                 {p.error && <p className="problem" role="alert">{p.error}</p>}

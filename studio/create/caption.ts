@@ -5,7 +5,7 @@ import type { Rule } from "../style/store";
 import type { Diagram, Infographic, Project, Slide } from "../types";
 import type { StudioPiece } from "./pieces";
 import { callTool, rulesText, zodProblem } from "./tool";
-import { slotText } from "./trace";
+import { headingOf, slotText } from "./trace";
 
 export interface GeneratedCaption { caption: string; xCaption: string }
 
@@ -28,7 +28,7 @@ const TOOL = {
 };
 
 // What the piece itself says, so the caption is about this piece and not only the project.
-export function pieceContent(piece: StudioPiece, content: { slides: Slide[]; infographic: Infographic | null; diagrams: Diagram[] }): string {
+export function pieceContent(piece: StudioPiece, content: PieceText): string {
   if (piece.kind === "carousel") return content.slides.map((s) => `Slide ${s.n}: ${slotText(s.slots).replace(/\n/g, " / ")}`).join("\n");
   if (piece.kind === "infographic") {
     const i = content.infographic;
@@ -44,8 +44,60 @@ export function pieceContent(piece: StudioPiece, content: { slides: Slide[]; inf
     `What it shows: ${d.answer}`,
     "Steps:",
     ...d.steps.map((s, i) => `${i + 1}. ${s.caption}`),
-    ...(said.length && piece.kind === "video" ? ["Voiceover:", ...said] : []),
+    ...(said.length ? ["What Yujian says over it (his own words; draw on them):", ...said] : []),
   ].join("\n");
+}
+
+export interface PieceText { slides: Slide[]; infographic: Infographic | null; diagrams: Diagram[] }
+
+// Cuts text to fit X: whole sentences if they fit, else whole words with an ellipsis.
+export function fitX(text: string, limit = X_LIMIT): string {
+  const t = text.replace(/\s+/g, " ").trim();
+  if (xLength(t) <= limit) return t;
+  const sentences = t.match(/[^.!?]+[.!?]+["')\]]*\s*/g) ?? [];
+  let out = "";
+  for (const s of sentences) {
+    if (xLength((out + s).trim()) > limit) break;
+    out += s;
+  }
+  if (out.trim()) return out.trim();
+  const words = t.split(" ");
+  out = "";
+  for (const w of words) {
+    if (xLength(`${out} ${w}…`.trim()) > limit) break;
+    out = `${out} ${w}`.trim();
+  }
+  return `${out}…`;
+}
+
+const MAX_SCRIPT_CAPTION = 2000;
+
+/** A caption taken from the piece's own script, with no model call: the voiceover for a diagram, the slide headings for a carousel. */
+export function scriptCaption(project: Project, piece: StudioPiece | undefined, text: PieceText): GeneratedCaption {
+  const hook = project.chosenAngle?.hook ?? project.title;
+  let paras: string[] = [hook];
+  let closing: string | null = null;
+  let short = hook;
+  if (piece?.kind === "carousel") {
+    const heads = text.slides.map(headingOf).map((h) => h.trim()).filter((h, i, all) => h && h !== hook && all.indexOf(h) === i);
+    paras = [hook, heads.map((h) => `→ ${h}`).join("\n")].filter(Boolean);
+  } else if (piece?.kind === "infographic" && text.infographic) {
+    const i = text.infographic;
+    paras = [i.title, i.subtitle ?? "", i.points.map((p) => `→ ${p.label}: ${p.text}`).join("\n"), i.take ?? ""].filter((x) => x.trim());
+    short = i.title;
+  } else if (piece && piece.kind !== "infographic") {
+    const d = text.diagrams.find((x) => x.n === piece.diagramN) ?? text.diagrams[0];
+    if (d) {
+      const said = d.narration.steps.map((x) => x.trim()).filter(Boolean);
+      paras = [d.hook, ...(said.length ? said : d.steps.map((x) => x.caption.trim()).filter(Boolean))];
+      closing = d.answer.trim() || null;
+      short = d.hook;
+    }
+  }
+  // Drop middle paragraphs until it fits; the opening and the takeaway stay.
+  const join = () => [...paras, ...(closing ? [closing] : [])].join("\n\n");
+  while ([...join()].length > MAX_SCRIPT_CAPTION && paras.length > 1) paras.pop();
+  return { caption: join(), xCaption: fitX(short) };
 }
 
 const FORM: Record<StudioPiece["kind"], string> = {
@@ -62,6 +114,7 @@ export async function writeCaption(provider: ModelProvider, project: Project, pi
   const system = [
     "You write social post captions for Yujian, in English.",
     "The caption goes with a finished piece of media. It makes people want to look at the piece and says what they'll get from it. It doesn't describe the image or video frame by frame.",
+    "Write a full caption: an opening line that stops the scroll, then 3-5 short paragraphs that carry the argument in Yujian's first-person voice, then a closing takeaway or question. Aim for 120-250 words. Keep the voiceover's wording where it's good.",
     "Use only what the piece and the angle say. Don't invent numbers, names or claims.",
     "Plain sentences, no hashtag walls. At most three hashtags, at the end, only if they help people find it.",
     "Yujian's style rules:",
