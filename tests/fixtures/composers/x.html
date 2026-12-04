@@ -9,19 +9,32 @@
 <script>
   const box = document.querySelector('[data-testid="tweetTextarea_0"]');
   trimIfAsked(box);
-  if (MODE.noautocomplete) box.addEventListener("keydown", (e) => {
-    // X can close the entire composer when Escape has no suggestion list to dismiss.
-    if (e.key === "Escape") document.querySelector('[role="dialog"]').remove();
-  });
+  let dropdown;
+  if (MODE.background) {
+    for (const attr of ['role', 'data-testid']) {
+      const list = document.createElement("div");
+      list.setAttribute(attr, attr === 'role' ? 'listbox' : 'typeaheadDropdown');
+      list.setAttribute('data-background', 'true');
+      list.textContent = "Unrelated page suggestions";
+      document.body.appendChild(list);
+    }
+  }
   if (MODE.autocomplete) {
-    const dropdown = document.createElement("div");
+    dropdown = document.createElement("div");
     dropdown.setAttribute("role", "listbox");
     dropdown.setAttribute("data-testid", "typeaheadDropdown");
     // Covers the Post button while open. Clicking or accepting it corrupts the final tag.
     dropdown.style.cssText = "position:fixed;inset:0;background:white;z-index:100";
     dropdown.textContent = "#agentsSuggested";
     dropdown.hidden = true;
-    document.body.appendChild(dropdown);
+    if (MODE.portal) {
+      // An ARIA link may point at the list itself or a wrapper containing it.
+      const popup = MODE.portal === "owns" ? document.createElement("div") : dropdown;
+      if (popup !== dropdown) popup.appendChild(dropdown);
+      popup.id = "popup:tags";
+      box.setAttribute(MODE.portal === "owns" ? "aria-owns" : "aria-controls", popup.id);
+      document.body.appendChild(popup);
+    } else document.querySelector('[role="dialog"]').appendChild(dropdown);
     let pending;
     const close = () => { clearTimeout(pending); dropdown.hidden = true; };
     box.addEventListener("input", () => {
@@ -30,15 +43,11 @@
         pending = setTimeout(() => { if (document.activeElement === box) dropdown.hidden = false; }, MODE.delayed ? 200 : 0);
       } else close();
     });
-    box.addEventListener("blur", () => { if (!MODE.sticky) close(); });
-    box.addEventListener("keydown", (e) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        window.escapeDismissals = (window.escapeDismissals || 0) + 1;
-        if (!MODE.sticky) close();
-        if (MODE.corrupt) box.innerText += "Changed";
-      }
-      if (e.key === "Enter" && !dropdown.hidden) { e.preventDefault(); dropdown.click(); }
+    box.addEventListener("blur", () => {
+      window.blurDismissals = (window.blurDismissals || 0) + 1;
+      if (!MODE.sticky) close();
+      if (MODE.disappear) { dropdown.remove(); window.dropdownDisappearances = 1; }
+      if (MODE.corrupt) box.innerText += "Changed";
     });
     dropdown.addEventListener("click", () => {
       window.suggestionSelections = (window.suggestionSelections || 0) + 1;
@@ -46,6 +55,16 @@
       close();
     });
   }
+  box.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") {
+      window.escapePresses = (window.escapePresses || 0) + 1;
+      // Model a result disappearing between a visibility check and delivery of Escape.
+      if (MODE.disappear && dropdown) dropdown.hidden = true;
+      if (!dropdown || dropdown.hidden) document.querySelector('[role="dialog"]').remove();
+      else { e.preventDefault(); if (!MODE.sticky) dropdown.hidden = true; }
+    }
+    if (e.key === "Enter" && dropdown && !dropdown.hidden) { e.preventDefault(); dropdown.click(); }
+  });
   document.querySelector('[data-testid="fileInput"]').addEventListener("change", (e) => {
     const n = e.target.files.length - (MODE.drop ? 1 : 0);
     const a = document.querySelector('[data-testid="attachments"]');

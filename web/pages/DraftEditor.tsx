@@ -34,12 +34,14 @@ export function DraftEditor({ id }: { id: number | null }) {
   const [loaded, setLoaded] = useState(!id);
   const [fromStudio, setFromStudio] = useState(false);
   const [generating, setGenerating] = useState(false);
+  const [suggesting, setSuggesting] = useState(false);
   const studio = existing.data?.studio ?? null;
   // Drafts made from Studio can have their caption written again by the project's model.
   const generate = async (tagsOnly = false) => {
     if (!studio) return;
     if (!tagsOnly && (caption.trim() || overrides.x?.trim()) && !confirm("Replace the caption and the X caption with a newly generated one?")) return;
     setGenerating(true);
+    setSuggesting(tagsOnly);
     setError(null);
     try {
       const url = `/api/studio/projects/${studio.projectId}/caption`;
@@ -49,9 +51,8 @@ export function DraftEditor({ id }: { id: number | null }) {
         setOverrides((o) => {
           const next = { ...o };
           for (const site of SITES) {
-            if (o[site] != null) next[site] = appendHashtags(o[site], site === "x" ? r.xHashtags : r.hashtags, site === "x" ? "x" : "main");
+            if (o[site] != null) next[site] = appendHashtags(o[site], site === "x" ? r.xHashtags : r.hashtags, site);
           }
-          next.x = appendHashtags(o.x ?? caption, r.xHashtags, "x");
           return next;
         });
       } else {
@@ -63,6 +64,7 @@ export function DraftEditor({ id }: { id: number | null }) {
       setError(e instanceof ApiError && e.status === 404 ? "The Studio project this draft came from was deleted, so its caption can't be generated." : (e as Error).message);
     } finally {
       setGenerating(false);
+      setSuggesting(false);
     }
   };
 
@@ -243,13 +245,13 @@ export function DraftEditor({ id }: { id: number | null }) {
             <h2 className="grow">Caption</h2>
             {studio && (
               <>
-                <button type="button" disabled={generating || !!busy} onClick={() => void generate(true)}>Suggest hashtags</button>
-                <button type="button" disabled={generating || !!busy} onClick={() => void generate()}>{generating ? "Generating…" : "Generate caption"}</button>
+                <button type="button" disabled={generating || !!busy} onClick={() => void generate(true)}>{suggesting ? "Suggesting…" : "Suggest hashtags"}</button>
+                <button type="button" disabled={generating || !!busy} onClick={() => void generate()}>{generating && !suggesting ? "Generating…" : "Generate caption"}</button>
               </>
             )}
           </div>
           <textarea disabled={generating} className="caption" value={caption} onChange={(e) => setCaption(e.target.value)} placeholder="Write the caption" rows={6} />
-          {studio && <p className="faint">Generate a caption with relevant hashtags, or suggest hashtags while keeping your wording. Edit or remove tags directly in the captions. X uses up to two; tags that won't fit are skipped.</p>}
+          {studio && <p className="faint">Generate a caption with relevant hashtags, or suggest hashtags while keeping your wording. Edit or remove tags directly in the captions. Existing X overrides use up to two tags. Without an override, X keeps following the main caption. Tags that won't fit are skipped.</p>}
           {studio && !chosenSites.includes("x") && (
             <label className="stack">X caption
               <textarea disabled={generating} value={overrides.x ?? caption} onChange={(e) => setOverrides((o) => ({ ...o, x: e.target.value }))} rows={3} />

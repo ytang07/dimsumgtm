@@ -48,6 +48,60 @@ describe("hashtag suggestions in draft UI", () => {
     expect(put).toHaveBeenCalledWith("/api/drafts/1", expect.objectContaining({ caption: `${draft.caption}\n\n#AgentMemory`, siteCaptions: { x: `${draft.siteCaptions.x}\n\n#Agents`, linkedin: "My LinkedIn edit\n\n#AI #AgentMemory" } }));
   });
 
+  it("keeps X inherited after suggesting tags, saving an over-limit main caption, and editing main", async () => {
+    const inherited = { ...draft, caption: "x".repeat(279), siteCaptions: {} };
+    useApi.mockImplementation((url: string) => ({ data: url === "/api/connectors" ? [] : inherited, reload: vi.fn() }));
+    vi.spyOn(api, "post").mockResolvedValue(tags);
+    const put = vi.spyOn(api, "put").mockResolvedValue(inherited);
+    await act(async () => root.render(createElement(DraftEditor, { id: 1 })));
+    await act(async () => button("Suggest hashtags").click());
+    expect(captions()[0]).toBe(`${inherited.caption}\n\n#AI #AgentMemory`);
+    expect(captions()[1]).toBe(captions()[0]);
+    await act(async () => button("Save draft").click());
+    expect(put).toHaveBeenLastCalledWith("/api/drafts/1", expect.objectContaining({ siteCaptions: {} }));
+
+    const main = host.querySelector("textarea")!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(main, "My later main edit #AI");
+      main.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(captions()).toEqual(["My later main edit #AI", "My later main edit #AI"]);
+    await act(async () => button("Save draft").click());
+    expect(put).toHaveBeenLastCalledWith("/api/drafts/1", expect.objectContaining({ caption: "My later main edit #AI", siteCaptions: {} }));
+  });
+
+  it("preserves an explicit X caption at its limit and uses each override's platform budget", async () => {
+    const explicit = { ...draft, siteCaptions: { x: "x".repeat(280), linkedin: "l".repeat(2900), instagram: "i".repeat(2199) } };
+    useApi.mockImplementation((url: string) => ({ data: url === "/api/connectors" ? [] : explicit, reload: vi.fn() }));
+    vi.spyOn(api, "post").mockResolvedValue(tags);
+    const put = vi.spyOn(api, "put").mockResolvedValue(explicit);
+    await act(async () => root.render(createElement(DraftEditor, { id: 1 })));
+    await act(async () => button("Suggest hashtags").click());
+    await act(async () => button("Save draft").click());
+    expect(put).toHaveBeenCalledWith("/api/drafts/1", expect.objectContaining({ siteCaptions: {
+      x: explicit.siteCaptions.x,
+      linkedin: `${explicit.siteCaptions.linkedin}\n\n#AI #AgentMemory`,
+      instagram: explicit.siteCaptions.instagram,
+    } }));
+  });
+
+  for (const editor of ["draft", "picker"]) {
+    it(`shows hashtag suggestion progress in the ${editor}`, async () => {
+      let resolve!: (value: typeof tags) => void;
+      vi.spyOn(api, "post").mockImplementation(() => new Promise((done) => { resolve = done; }));
+      if (editor === "draft") await act(async () => root.render(createElement(DraftEditor, { id: 1 })));
+      else {
+        await act(async () => root.render(createElement(StudioPicker, { onCancel: vi.fn() })));
+        await act(async () => (host.querySelector('input[type="checkbox"]') as HTMLInputElement).click());
+      }
+      await act(async () => button("Suggest hashtags").click());
+      expect(button("Suggesting…").disabled).toBe(true);
+      expect(button("Generate caption").disabled).toBe(true);
+      await act(async () => resolve(tags));
+      expect(button("Suggest hashtags").disabled).toBe(false);
+    });
+  }
+
   it("adds tags to the picked piece's script and confirms before replacing edited captions", async () => {
     const post = vi.spyOn(api, "post").mockResolvedValue(tags);
     const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);

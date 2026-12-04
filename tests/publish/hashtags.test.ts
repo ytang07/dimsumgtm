@@ -29,4 +29,11 @@ describe("editable inline hashtag suggestions", () => {
     expect(next).toBe(`${caption}\n\n#AI #Agents`);
     expect(xLength(next)).toBeLessThanOrEqual(280);
   });
+  it("uses LinkedIn's 3,000-character budget and Instagram's 2,200-character budget", () => {
+    const caption = "l".repeat(2900);
+    expect(appendHashtags(caption, ["AI", "Agents"], "linkedin")).toBe(`${caption}\n\n#AI #Agents`);
+    expect(appendHashtags("l".repeat(2999), ["AI"], "linkedin")).toBe("l".repeat(2999));
+    expect(appendHashtags("i".repeat(2199), ["AI"], "instagram")).toBe("i".repeat(2199));
+  });
+
 });

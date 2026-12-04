@@ -8,7 +8,7 @@ import { ErrorNote } from "./common";
 interface Platform { name: string; inPublish: boolean }
 interface Piece { key: string; kind: "carousel" | "infographic" | "video" | "gif" | "slides"; label: string; width: number; height: number; ratio: string; platforms: Platform[]; outputIds: number[]; suggested: { caption: string; xCaption: string } }
 interface ProjectPieces { projectId: number; title: string; updatedAt: number; pieces: Piece[] }
-interface Picked { projectId: number; piece: Piece; caption: string; xCaption: string; generating: boolean; error: string | null }
+interface Picked { projectId: number; piece: Piece; caption: string; xCaption: string; generating: boolean; suggesting: boolean; error: string | null }
 
 const fileUrl = (projectId: number, outputId: number) => `/api/studio/projects/${projectId}/outputs/${outputId}`;
 
@@ -21,12 +21,12 @@ export function StudioPicker({ onCancel }: { onCancel: () => void }) {
 
   const isPicked = (key: string) => picked.some((p) => p.piece.key === key);
   const toggle = (projectId: number, piece: Piece) =>
-    setPicked((ps) => (isPicked(piece.key) ? ps.filter((p) => p.piece.key !== piece.key) : [...ps, { projectId, piece, caption: piece.suggested.caption, xCaption: piece.suggested.xCaption, generating: false, error: null }]));
+    setPicked((ps) => (isPicked(piece.key) ? ps.filter((p) => p.piece.key !== piece.key) : [...ps, { projectId, piece, caption: piece.suggested.caption, xCaption: piece.suggested.xCaption, generating: false, suggesting: false, error: null }]));
   const patch = (key: string, change: Partial<Picked>) => setPicked((ps) => ps.map((p) => (p.piece.key === key ? { ...p, ...change } : p)));
 
   const generate = async (p: Picked, tagsOnly = false) => {
     if (!tagsOnly && (p.caption !== p.piece.suggested.caption || p.xCaption !== p.piece.suggested.xCaption) && !confirm("Replace the caption and the X caption with a newly generated one?")) return;
-    patch(p.piece.key, { generating: true, error: null });
+    patch(p.piece.key, { generating: true, suggesting: tagsOnly, error: null });
     try {
       const url = `/api/studio/projects/${p.projectId}/caption`;
       if (tagsOnly) {
@@ -38,6 +38,8 @@ export function StudioPicker({ onCancel }: { onCancel: () => void }) {
       }
     } catch (e) {
       patch(p.piece.key, { generating: false, error: (e as Error).message });
+    } finally {
+      patch(p.piece.key, { suggesting: false });
     }
   };
 
@@ -118,9 +120,9 @@ export function StudioPicker({ onCancel }: { onCancel: () => void }) {
                   <strong className="grow">
                     {projects.find((x) => x.projectId === p.projectId)?.title} · {p.piece.label} · {p.piece.ratio}
                   </strong>
-                  <button type="button" disabled={p.generating || busy} onClick={() => void generate(p, true)}>Suggest hashtags</button>
+                  <button type="button" disabled={p.generating || busy} onClick={() => void generate(p, true)}>{p.suggesting ? "Suggesting…" : "Suggest hashtags"}</button>
                   <button type="button" disabled={p.generating || busy} onClick={() => void generate(p)}>
-                    {p.generating ? "Generating…" : "Generate caption"}
+                    {p.generating && !p.suggesting ? "Generating…" : "Generate caption"}
                   </button>
                 </div>
                 {p.error && <p className="problem" role="alert">{p.error}</p>}

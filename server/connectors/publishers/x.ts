@@ -47,17 +47,22 @@ export function xPublisher(opts: PosterOptions = {}): Publisher {
         await page.waitForTimeout(500);
       }
 
-      // A final hashtag leaves autocomplete open. Escape dismisses it without accepting a
-      // suggestion or adding a character. Blur prevents a delayed result from reopening it.
-      const visibleSuggestions = page.locator('[role="listbox"]:visible, [data-testid="typeaheadDropdown"]:visible').first();
-      if (/(^|\s)[#@][\p{L}\p{N}_]+$/u.test(ctx.caption)) {
-        // Suggestions can arrive after typing stops. Escape without an open dropdown
-        // can close the composer itself, so only send it when suggestions are visible.
-        const open = await visibleSuggestions.waitFor({ state: "visible", timeout: 750 }).then(() => true, () => false);
-        if (open) await page.keyboard.press("Escape");
+      // Only the composer's lists and popups owned by this textbox belong to its
+      // autocomplete. ARIA links also cover popups portaled outside the dialog.
+      const dropdownSelector = '[role="listbox"], [data-testid="typeaheadDropdown"]';
+      const composer = box.locator('xpath=ancestor::*[@role="dialog"][1]');
+      let suggestions = composer.locator(dropdownSelector);
+      const popupIds = await box.evaluate((el) =>
+        [el.getAttribute("aria-controls"), el.getAttribute("aria-owns")]
+          .flatMap((value) => (value ?? "").split(/\s+/)).filter(Boolean).map((id) => CSS.escape(id)),
+      );
+      for (const id of popupIds) {
+        const popup = page.locator(`#${id}`);
+        suggestions = suggestions.or(popup.and(page.locator(dropdownSelector))).or(popup.locator(dropdownSelector));
       }
-      await box.evaluate((el) => (el as HTMLElement).blur());
-      const suggestions = page.locator('[role="listbox"], [data-testid="typeaheadDropdown"]');
+      // Focus without clicking or typing dismisses autocomplete through blur, even if
+      // it disappears in the meantime. Escape could close the entire composer then.
+      await post.focus();
       for (const dropdown of await suggestions.all()) {
         await dropdown.waitFor({ state: "hidden", timeout: 3_000 }).catch(() => {
           throw new PostAbort("X's hashtag suggestions didn't close. Nothing was posted.");

@@ -1,4 +1,4 @@
-import { xLength } from "./limits";
+import { LIMITS, xLength, type Site } from "./limits";
 
 export interface HashtagSuggestions { hashtags: string[]; xHashtags: string[] }
 
@@ -17,11 +17,11 @@ export function normalizeHashtags(tags: string[]): string[] {
 }
 
 /** Append suggestions without rewriting user text, repeating tags or exceeding the site's budget. */
-export function appendHashtags(caption: string, tags: string[], site: "main" | "x" = "main"): string {
+export function appendHashtags(caption: string, tags: string[], site: "main" | Site = "main"): string {
   const seen = new Set([...caption.matchAll(TAG)].map((m) => key(`#${m[1]}`)));
   const maxTags = site === "x" ? 2 : 3;
   const length = site === "x" ? xLength : (s: string) => [...s].length;
-  const limit = site === "x" ? 280 : 2200;
+  const limit = site === "main" ? LIMITS.instagram.caption : LIMITS[site].caption;
   let out = caption;
   let added = false;
   for (const tag of normalizeHashtags(tags)) {

@@ -48,14 +48,15 @@ describe("sameText", () => {
 });
 
 describe("X poster", () => {
-  for (const query of ["?autocomplete=1", "?autocomplete=1&delayed=1"]) {
+  for (const query of ["?autocomplete=1", "?autocomplete=1&delayed=1", "?autocomplete=1&portal=controls", "?autocomplete=1&portal=owns"]) {
     it(`dismisses final-hashtag autocomplete without selecting or altering text (${query})`, async () => {
       const c = await ctx({ caption: "Notes outlive context. #AI #agents", media: [] });
       const out = await xPublisher({ base: srv.base, query, pace: () => 0 }).publish(c);
       expect(out.url).toBe(`${srv.base}/me/status/1234567890`);
       expect(srv.finals.at(-1)!.caption).toBe(c.caption);
       expect(await c.page.evaluate(() => (window as any).suggestionSelections ?? 0)).toBe(0);
-      expect(await c.page.evaluate(() => (window as any).escapeDismissals)).toBe(1);
+      expect(await c.page.evaluate(() => (window as any).escapePresses ?? 0)).toBe(0);
+      expect(await c.page.evaluate(() => (window as any).blurDismissals)).toBe(1);
       expect(c.submitted).toBe(true);
     });
   }
@@ -65,6 +66,27 @@ describe("X poster", () => {
     const out = await xPublisher({ base: srv.base, query: "?noautocomplete=1", pace: () => 0 }).publish(c);
     expect(out.url).toBe(`${srv.base}/me/status/1234567890`);
     expect(srv.finals.at(-1)!.caption).toBe(c.caption);
+  });
+
+  for (const query of ["?autocomplete=1&background=1", "?autocomplete=1&portal=controls&background=1"]) {
+    it(`ignores unrelated background listboxes/typeaheads (${query})`, async () => {
+      const c = await ctx({ caption: "My exact caption #agents", media: [] });
+      const out = await xPublisher({ base: srv.base, query, pace: () => 0 }).publish(c);
+      expect(out.url).toBe(`${srv.base}/me/status/1234567890`);
+      expect(srv.finals.at(-1)!.caption).toBe(c.caption);
+      expect(await c.page.locator('[data-background="true"]:visible').count()).toBe(2);
+      expect(c.submitted).toBe(true);
+    });
+  }
+
+  it("posts unchanged text when suggestions disappear before dismissal", async () => {
+    const c = await ctx({ caption: "My exact caption #agents", media: [] });
+    const out = await xPublisher({ base: srv.base, query: "?autocomplete=1&disappear=1", pace: () => 0 }).publish(c);
+    expect(out.url).toBe(`${srv.base}/me/status/1234567890`);
+    expect(srv.finals.at(-1)!.caption).toBe(c.caption);
+    expect(await c.page.evaluate(() => (window as any).dropdownDisappearances)).toBe(1);
+    expect(await c.page.evaluate(() => (window as any).escapePresses ?? 0)).toBe(0);
+    expect(c.submitted).toBe(true);
   });
 
   it("aborts if autocomplete cannot be dismissed", async () => {
