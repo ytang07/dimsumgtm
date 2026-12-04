@@ -1,0 +1,64 @@
+// @vitest-environment jsdom
+import { act, createElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { api } from "../../web/api";
+import { DraftEditor } from "../../web/pages/DraftEditor";
+import { StudioPicker } from "../../web/components/StudioPicker";
+
+const { useApi } = vi.hoisted(() => ({ useApi: vi.fn() }));
+vi.mock("../../web/hooks", () => ({ useApi, go: vi.fn() }));
+
+let root: Root;
+let host: HTMLDivElement;
+const draft = {
+  id: 1, caption: "My edited  script #AI", siteCaptions: { x: "My short edit #AI", linkedin: "My LinkedIn edit" },
+  studio: { projectId: 7, key: "piece" }, media: [], targets: [], status: "draft",
+};
+const piece = { key: "piece", kind: "gif", label: "GIF", width: 540, height: 675, ratio: "4:5", platforms: [], outputIds: [1], suggested: { caption: "Script #AI", xCaption: "Short script #AI" } };
+const tags = { hashtags: ["#AI", "#AgentMemory"], xHashtags: ["#AI", "#Agents"] };
+
+beforeEach(() => {
+  (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+  host = document.createElement("div");
+  document.body.appendChild(host);
+  root = createRoot(host);
+  useApi.mockImplementation((url: string) => ({ data: url === "/api/connectors" ? [] : url === "/api/studio/pieces" ? [{ projectId: 7, title: "Agents", pieces: [piece] }] : draft, reload: vi.fn() }));
+});
+afterEach(async () => {
+  await act(async () => root.unmount());
+  host.remove();
+  vi.restoreAllMocks();
+});
+const button = (text: string) => [...host.querySelectorAll("button")].find((b) => b.textContent === text)!;
+const captions = () => [...host.querySelectorAll("textarea")].map((t) => t.value);
+
+describe("hashtag suggestions in draft UI", () => {
+  it("keeps edited draft text, exposes the X version without an account selected, and saves inline tags", async () => {
+    const post = vi.spyOn(api, "post").mockResolvedValue(tags);
+    const put = vi.spyOn(api, "put").mockResolvedValue(draft);
+    await act(async () => root.render(createElement(DraftEditor, { id: 1 })));
+    expect(captions()).toEqual([draft.caption, draft.siteCaptions.x]);
+    await act(async () => button("Suggest hashtags").click());
+    expect(post).toHaveBeenCalledWith("/api/studio/projects/7/caption", { key: "piece", mode: "hashtags", caption: draft.caption, xCaption: draft.siteCaptions.x });
+    expect(captions()).toEqual([`${draft.caption}\n\n#AgentMemory`, `${draft.siteCaptions.x}\n\n#Agents`]);
+    await act(async () => button("Suggest hashtags").click());
+    expect(captions()[0]).toBe(`${draft.caption}\n\n#AgentMemory`);
+    await act(async () => button("Save draft").click());
+    expect(put).toHaveBeenCalledWith("/api/drafts/1", expect.objectContaining({ caption: `${draft.caption}\n\n#AgentMemory`, siteCaptions: { x: `${draft.siteCaptions.x}\n\n#Agents`, linkedin: "My LinkedIn edit\n\n#AI #AgentMemory" } }));
+  });
+
+  it("adds tags to the picked piece's script and confirms before replacing edited captions", async () => {
+    const post = vi.spyOn(api, "post").mockResolvedValue(tags);
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    await act(async () => root.render(createElement(StudioPicker, { onCancel: vi.fn() })));
+    await act(async () => (host.querySelector('input[type="checkbox"]') as HTMLInputElement).click());
+    expect(captions()).toEqual([piece.suggested.caption, piece.suggested.xCaption]);
+    await act(async () => button("Suggest hashtags").click());
+    expect(captions()).toEqual(["Script #AI\n\n#AgentMemory", "Short script #AI\n\n#Agents"]);
+    await act(async () => button("Generate caption").click());
+    expect(confirm).toHaveBeenCalled();
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(captions()[0]).toBe("Script #AI\n\n#AgentMemory");
+  });
+});

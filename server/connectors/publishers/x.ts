@@ -47,6 +47,23 @@ export function xPublisher(opts: PosterOptions = {}): Publisher {
         await page.waitForTimeout(500);
       }
 
+      // A final hashtag leaves autocomplete open. Escape dismisses it without accepting a
+      // suggestion or adding a character. Blur prevents a delayed result from reopening it.
+      const visibleSuggestions = page.locator('[role="listbox"]:visible, [data-testid="typeaheadDropdown"]:visible').first();
+      if (/(^|\s)[#@][\p{L}\p{N}_]+$/u.test(ctx.caption)) {
+        // Suggestions can arrive after typing stops. Escape without an open dropdown
+        // can close the composer itself, so only send it when suggestions are visible.
+        const open = await visibleSuggestions.waitFor({ state: "visible", timeout: 750 }).then(() => true, () => false);
+        if (open) await page.keyboard.press("Escape");
+      }
+      await box.evaluate((el) => (el as HTMLElement).blur());
+      const suggestions = page.locator('[role="listbox"], [data-testid="typeaheadDropdown"]');
+      for (const dropdown of await suggestions.all()) {
+        await dropdown.waitFor({ state: "hidden", timeout: 3_000 }).catch(() => {
+          throw new PostAbort("X's hashtag suggestions didn't close. Nothing was posted.");
+        });
+      }
+      await checkCaption(box, ctx.caption);
       await ctx.shoot("before");
       ctx.submitting();
       await post.click();

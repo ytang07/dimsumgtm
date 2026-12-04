@@ -9,6 +9,43 @@
 <script>
   const box = document.querySelector('[data-testid="tweetTextarea_0"]');
   trimIfAsked(box);
+  if (MODE.noautocomplete) box.addEventListener("keydown", (e) => {
+    // X can close the entire composer when Escape has no suggestion list to dismiss.
+    if (e.key === "Escape") document.querySelector('[role="dialog"]').remove();
+  });
+  if (MODE.autocomplete) {
+    const dropdown = document.createElement("div");
+    dropdown.setAttribute("role", "listbox");
+    dropdown.setAttribute("data-testid", "typeaheadDropdown");
+    // Covers the Post button while open. Clicking or accepting it corrupts the final tag.
+    dropdown.style.cssText = "position:fixed;inset:0;background:white;z-index:100";
+    dropdown.textContent = "#agentsSuggested";
+    dropdown.hidden = true;
+    document.body.appendChild(dropdown);
+    let pending;
+    const close = () => { clearTimeout(pending); dropdown.hidden = true; };
+    box.addEventListener("input", () => {
+      clearTimeout(pending);
+      if (/(^|\s)#[\p{L}\p{N}_]+$/u.test(box.innerText)) {
+        pending = setTimeout(() => { if (document.activeElement === box) dropdown.hidden = false; }, MODE.delayed ? 200 : 0);
+      } else close();
+    });
+    box.addEventListener("blur", () => { if (!MODE.sticky) close(); });
+    box.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        window.escapeDismissals = (window.escapeDismissals || 0) + 1;
+        if (!MODE.sticky) close();
+        if (MODE.corrupt) box.innerText += "Changed";
+      }
+      if (e.key === "Enter" && !dropdown.hidden) { e.preventDefault(); dropdown.click(); }
+    });
+    dropdown.addEventListener("click", () => {
+      window.suggestionSelections = (window.suggestionSelections || 0) + 1;
+      box.innerText = box.innerText.replace(/#[^\s]+$/, "#agentsSuggested");
+      close();
+    });
+  }
   document.querySelector('[data-testid="fileInput"]').addEventListener("change", (e) => {
     const n = e.target.files.length - (MODE.drop ? 1 : 0);
     const a = document.querySelector('[data-testid="attachments"]');

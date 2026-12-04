@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { appendHashtags, type HashtagSuggestions } from "../../server/publish/hashtags";
 import { checkTarget, xLength } from "../../server/publish/limits";
 import { api, ApiError, POST_SITE_NAMES, uploadMedia, type ConnectorInfo, type Draft, type MediaItem, type PostSite } from "../api";
 import { ErrorNote, PageHead } from "../components/common";
@@ -35,15 +36,29 @@ export function DraftEditor({ id }: { id: number | null }) {
   const [generating, setGenerating] = useState(false);
   const studio = existing.data?.studio ?? null;
   // Drafts made from Studio can have their caption written again by the project's model.
-  const generate = async () => {
+  const generate = async (tagsOnly = false) => {
     if (!studio) return;
-    if (caption.trim() && !confirm("Replace the caption and the X caption with a newly generated one?")) return;
+    if (!tagsOnly && (caption.trim() || overrides.x?.trim()) && !confirm("Replace the caption and the X caption with a newly generated one?")) return;
     setGenerating(true);
     setError(null);
     try {
-      const r = await api.post<{ caption: string; xCaption: string }>(`/api/studio/projects/${studio.projectId}/caption`, { key: studio.key });
-      setCaption(r.caption);
-      setOverrides((o) => ({ ...o, x: r.xCaption }));
+      const url = `/api/studio/projects/${studio.projectId}/caption`;
+      if (tagsOnly) {
+        const r = await api.post<HashtagSuggestions>(url, { key: studio.key, mode: "hashtags", caption, xCaption: overrides.x ?? caption });
+        setCaption((c) => appendHashtags(c, r.hashtags));
+        setOverrides((o) => {
+          const next = { ...o };
+          for (const site of SITES) {
+            if (o[site] != null) next[site] = appendHashtags(o[site], site === "x" ? r.xHashtags : r.hashtags, site === "x" ? "x" : "main");
+          }
+          next.x = appendHashtags(o.x ?? caption, r.xHashtags, "x");
+          return next;
+        });
+      } else {
+        const r = await api.post<{ caption: string; xCaption: string }>(url, { key: studio.key });
+        setCaption(r.caption);
+        setOverrides((o) => ({ ...o, x: r.xCaption }));
+      }
     } catch (e) {
       setError(e instanceof ApiError && e.status === 404 ? "The Studio project this draft came from was deleted, so its caption can't be generated." : (e as Error).message);
     } finally {
@@ -227,12 +242,20 @@ export function DraftEditor({ id }: { id: number | null }) {
           <div className="row">
             <h2 className="grow">Caption</h2>
             {studio && (
-              <button type="button" disabled={generating || !!busy} onClick={() => void generate()}>
-                {generating ? "Generating…" : "Generate caption"}
-              </button>
+              <>
+                <button type="button" disabled={generating || !!busy} onClick={() => void generate(true)}>Suggest hashtags</button>
+                <button type="button" disabled={generating || !!busy} onClick={() => void generate()}>{generating ? "Generating…" : "Generate caption"}</button>
+              </>
             )}
           </div>
-          <textarea className="caption" value={caption} onChange={(e) => setCaption(e.target.value)} placeholder="Write the caption" rows={6} />
+          <textarea disabled={generating} className="caption" value={caption} onChange={(e) => setCaption(e.target.value)} placeholder="Write the caption" rows={6} />
+          {studio && <p className="faint">Generate a caption with relevant hashtags, or suggest hashtags while keeping your wording. Edit or remove tags directly in the captions. X uses up to two; tags that won't fit are skipped.</p>}
+          {studio && !chosenSites.includes("x") && (
+            <label className="stack">X caption
+              <textarea disabled={generating} value={overrides.x ?? caption} onChange={(e) => setOverrides((o) => ({ ...o, x: e.target.value }))} rows={3} />
+              <span className={xLength(overrides.x ?? caption) > 280 ? "over" : "faint"}>{xLength(overrides.x ?? caption)} / 280</span>
+            </label>
+          )}
           {livePreview.map(({ site, text, len, issues }) => (
             <div key={site} className="site-caption">
               <div className="row">
@@ -243,6 +266,7 @@ export function DraftEditor({ id }: { id: number | null }) {
                 <label className="check">
                   <input
                     type="checkbox"
+                    disabled={generating}
                     checked={overrides[site] != null}
                     onChange={(e) => setOverrides((o) => ({ ...o, [site]: e.target.checked ? caption : undefined }))}
                   />
@@ -250,7 +274,7 @@ export function DraftEditor({ id }: { id: number | null }) {
                 </label>
               </div>
               {overrides[site] != null && (
-                <textarea value={text} onChange={(e) => setOverrides((o) => ({ ...o, [site]: e.target.value }))} rows={4} aria-label={`Caption for ${POST_SITE_NAMES[site]}`} />
+                <textarea disabled={generating} value={text} onChange={(e) => setOverrides((o) => ({ ...o, [site]: e.target.value }))} rows={4} aria-label={`Caption for ${POST_SITE_NAMES[site]}`} />
               )}
               {issues.map((p) => (
                 <p key={p} className="problem">{p}</p>
@@ -299,8 +323,8 @@ export function DraftEditor({ id }: { id: number | null }) {
 
         <div className="row editor-actions">
           <span className="faint grow">{busy ?? (blocking ? "Fix the problems above to approve." : "Times are this Mac's local time.")}</span>
-          <button type="button" disabled={!!busy} onClick={() => void save(false)}>Save draft</button>
-          <button type="button" className="primary" disabled={!!busy || blocking} onClick={() => void save(true)}>Approve</button>
+          <button type="button" disabled={!!busy || generating} onClick={() => void save(false)}>Save draft</button>
+          <button type="button" className="primary" disabled={!!busy || generating || blocking} onClick={() => void save(true)}>Approve</button>
         </div>
       </fieldset>
     </>
