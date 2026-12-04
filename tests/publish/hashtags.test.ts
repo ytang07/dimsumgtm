@@ -36,4 +36,19 @@ describe("editable inline hashtag suggestions", () => {
     expect(appendHashtags("i".repeat(2199), ["AI"], "instagram")).toBe("i".repeat(2199));
   });
 
+  it("checks every inheriting platform's length rules and uses the X tag cap", () => {
+    expect(appendHashtags("Caption", ["AI", "Agents", "Memory"], ["linkedin", "x"])).toBe("Caption\n\n#AI #Agents");
+    const longUrl = `Read https://example.com/${"path".repeat(600)}`;
+    expect(appendHashtags(longUrl, ["AI"], ["x"])).toBe(`${longUrl}\n\n#AI`);
+    expect(appendHashtags(longUrl, ["AI"], ["x", "instagram"])).toBe(longUrl);
+    expect(appendHashtags("i".repeat(2190), ["AI", "Agents"], ["linkedin", "instagram"])).toBe(`${"i".repeat(2190)}\n\n#AI`);
+  });
+
+  it("does not append to an already over-limit inherited caption and keeps the no-target default", () => {
+    const over = "  My exact wording\n" + "x".repeat(281);
+    expect(appendHashtags(over, ["AI"], ["x", "linkedin"])).toBe(over);
+    expect(appendHashtags("Caption", ["AI", "Agents", "Memory"], [])).toBe("Caption\n\n#AI #Agents #Memory");
+    expect(appendHashtags("x".repeat(2199), ["AI"], [])).toBe("x".repeat(2199));
+  });
+
 });

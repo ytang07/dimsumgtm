@@ -70,6 +70,52 @@ describe("hashtag suggestions in draft UI", () => {
     expect(put).toHaveBeenLastCalledWith("/api/drafts/1", expect.objectContaining({ caption: "My later main edit #AI", siteCaptions: {} }));
   });
 
+  for (const length of [274, 279, 281]) {
+    it(`respects a selected inheriting X target at ${length} characters without rewriting text or creating an override`, async () => {
+      const selected = { ...draft, caption: "x".repeat(length), siteCaptions: {}, targets: [{ accountId: 9, platform: "x", status: "pending", scheduledAt: Date.now() + 3_600_000 }] };
+      const connectors = [{ id: "x", name: "X", accounts: [{ id: 9, handle: "@me", signedIn: true }] }];
+      useApi.mockImplementation((url: string) => ({ data: url === "/api/connectors" ? connectors : selected, reload: vi.fn() }));
+      vi.spyOn(api, "post").mockResolvedValue(tags);
+      const put = vi.spyOn(api, "put").mockResolvedValue(selected);
+      await act(async () => root.render(createElement(DraftEditor, { id: 1 })));
+      await act(async () => button("Suggest hashtags").click());
+      const expected = length === 274 ? `${selected.caption}\n\n#AI` : selected.caption;
+      expect(captions()).toEqual([expected]);
+      expect(button("Approve").disabled).toBe(length > 280);
+      expect(host.textContent!.includes("X allows 280 characters")).toBe(length > 280);
+      await act(async () => button("Save draft").click());
+      const saved = put.mock.calls.at(-1)![1] as any;
+      expect(saved.caption).toBe(expected);
+      expect(saved.siteCaptions).toEqual({});
+      expect(saved.targets[0]).not.toHaveProperty("captionOverride");
+    });
+  }
+
+  it("does not constrain main suggestions by a selected X target with an explicit override", async () => {
+    const selected = { ...draft, caption: "m".repeat(279), siteCaptions: { x: "My explicit X wording #AI" }, targets: [{ accountId: 9, platform: "x", status: "pending", scheduledAt: Date.now() + 3_600_000 }] };
+    const connectors = [{ id: "x", name: "X", accounts: [{ id: 9, handle: "@me", signedIn: true }] }];
+    useApi.mockImplementation((url: string) => ({ data: url === "/api/connectors" ? connectors : selected, reload: vi.fn() }));
+    vi.spyOn(api, "post").mockResolvedValue(tags);
+    const put = vi.spyOn(api, "put").mockResolvedValue(selected);
+    await act(async () => root.render(createElement(DraftEditor, { id: 1 })));
+    await act(async () => button("Suggest hashtags").click());
+    expect(captions()).toEqual([`${selected.caption}\n\n#AI #AgentMemory`, "My explicit X wording #AI\n\n#Agents"]);
+    expect(button("Approve").disabled).toBe(false);
+    await act(async () => button("Save draft").click());
+    const saved = put.mock.calls.at(-1)![1] as any;
+    expect(saved.siteCaptions.x).toBe("My explicit X wording #AI\n\n#Agents");
+    expect(saved.targets[0].captionOverride).toBe(saved.siteCaptions.x);
+  });
+
+  it("uses saved target platforms while connector data is still loading", async () => {
+    const selected = { ...draft, caption: "x".repeat(279), siteCaptions: {}, targets: [{ accountId: 9, platform: "x", status: "pending", scheduledAt: Date.now() + 3_600_000 }] };
+    useApi.mockImplementation((url: string) => ({ data: url === "/api/connectors" ? null : selected, reload: vi.fn() }));
+    vi.spyOn(api, "post").mockResolvedValue(tags);
+    await act(async () => root.render(createElement(DraftEditor, { id: 1 })));
+    await act(async () => button("Suggest hashtags").click());
+    expect(captions()).toEqual([selected.caption]);
+  });
+
   it("preserves an explicit X caption at its limit and uses each override's platform budget", async () => {
     const explicit = { ...draft, siteCaptions: { x: "x".repeat(280), linkedin: "l".repeat(2900), instagram: "i".repeat(2199) } };
     useApi.mockImplementation((url: string) => ({ data: url === "/api/connectors" ? [] : explicit, reload: vi.fn() }));

@@ -47,7 +47,8 @@ export function DraftEditor({ id }: { id: number | null }) {
       const url = `/api/studio/projects/${studio.projectId}/caption`;
       if (tagsOnly) {
         const r = await api.post<HashtagSuggestions>(url, { key: studio.key, mode: "hashtags", caption, xCaption: overrides.x ?? caption });
-        setCaption((c) => appendHashtags(c, r.hashtags));
+        const inheritingSites = chosenSites.filter((site) => overrides[site] == null);
+        setCaption((c) => appendHashtags(c, inheritingSites.includes("x") ? r.xHashtags : r.hashtags, inheritingSites));
         setOverrides((o) => {
           const next = { ...o };
           for (const site of SITES) {
@@ -90,7 +91,7 @@ export function DraftEditor({ id }: { id: number | null }) {
   );
   const signedOut = accounts.filter((a) => !a.signedIn).map((a) => `${a.handle} (${POST_SITE_NAMES[a.site]})`);
   const sitesWithout = (connectors.data ?? []).filter((c) => SITES.includes(c.id as PostSite) && !c.accounts.length).map((c) => c.name);
-  const siteOf = (accountId: number) => accounts.find((a) => a.id === accountId)?.site;
+  const siteOf = (accountId: number) => accounts.find((a) => a.id === accountId)?.site ?? existing.data?.targets.find((t) => t.accountId === accountId)?.platform;
   const chosenSites = [...new Set(picks.map((p) => siteOf(p.accountId)).filter((s): s is PostSite => !!s))];
   const locked = !!existing.data?.targets.some((t) => ["posting", "posted", "unsure"].includes(t.status));
   const wasApproved = existing.data?.status === "approved";
@@ -251,7 +252,7 @@ export function DraftEditor({ id }: { id: number | null }) {
             )}
           </div>
           <textarea disabled={generating} className="caption" value={caption} onChange={(e) => setCaption(e.target.value)} placeholder="Write the caption" rows={6} />
-          {studio && <p className="faint">Generate a caption with relevant hashtags, or suggest hashtags while keeping your wording. Edit or remove tags directly in the captions. Existing X overrides use up to two tags. Without an override, X keeps following the main caption. Tags that won't fit are skipped.</p>}
+          {studio && <p className="faint">Generate a caption with relevant hashtags, or suggest hashtags while keeping your wording. Edit or remove tags directly in the captions. Existing X overrides use up to two tags. Without an override, X keeps following the main caption. Suggestions respect every selected site that inherits the main caption; tags that won't fit are skipped.</p>}
           {studio && !chosenSites.includes("x") && (
             <label className="stack">X caption
               <textarea disabled={generating} value={overrides.x ?? caption} onChange={(e) => setOverrides((o) => ({ ...o, x: e.target.value }))} rows={3} />
@@ -298,7 +299,7 @@ export function DraftEditor({ id }: { id: number | null }) {
               return (
                 <li key={a.id}>
                   <label className="check grow">
-                    <input type="checkbox" checked={!!pick} onChange={() => toggle(a.id)} />
+                    <input type="checkbox" disabled={generating} checked={!!pick} onChange={() => toggle(a.id)} />
                     <strong>{POST_SITE_NAMES[a.site]}</strong> <span className="muted">{a.handle}{a.kind === "company_page" ? " (page)" : ""}</span>
                   </label>
                   {pick && (
