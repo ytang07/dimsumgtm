@@ -17,7 +17,7 @@ import { checkDiagrams, hasSpecs, makeDiagramVideo, makeInfographic, narrate, pl
 import { reviseInfographic } from "./infographic";
 import { draftFromOutputs } from "./publish";
 import { listPieces } from "./pieces";
-import { pieceContent, scriptCaption, writeCaption } from "./caption";
+import { pieceContent, scriptCaption, suggestHashtags, writeCaption } from "./caption";
 import { BusyError, PLAN_FAILED, exclusive, isBusy, projectDir, redoSlide, runStage, schedulePreviews, scriptCtx, trackedProvider, type Stage, type StageOpts } from "./runner";
 import { carryKept, reviseSlides, SlidesInput, toSlides, withCredits } from "./script";
 import { zodProblem } from "./tool";
@@ -530,13 +530,18 @@ export async function projectRoutes(app: FastifyInstance, deps: StudioDeps) {
   );
 
   // A caption for one piece, written by the project's model from the piece's own text and the angle.
-  app.post<{ Params: { id: string }; Body: { key?: unknown } | undefined }>("/api/studio/projects/:id/caption", async (req, reply) => {
+  app.post<{ Params: { id: string }; Body: { key?: unknown; mode?: unknown; caption?: unknown; xCaption?: unknown } | undefined }>("/api/studio/projects/:id/caption", async (req, reply) => {
     const project = getProject(db, Number(req.params.id));
     if (!project) return reply.code(404).send({ error: "Not found" });
     const piece = listPieces(db, project).find((p) => p.key === req.body?.key);
     if (!piece) return reply.code(400).send({ error: "That piece isn't part of this project any more. Reload the list." });
     const content = pieceContent(piece, { slides: getSlides(db, project.id), infographic: getInfographic(db, project.id), diagrams: getDiagrams(db, project.id) });
+    if (req.body?.mode !== undefined && req.body.mode !== "hashtags") return reply.code(400).send({ error: "Unknown caption mode." });
+    if (req.body?.mode === "hashtags" && [req.body.caption, req.body.xCaption].some((v) => typeof v !== "string" || v.length > 10_000)) {
+      return reply.code(400).send({ error: "Supply caption and xCaption text to suggest hashtags." });
+    }
     try {
+      if (req.body?.mode === "hashtags") return await suggestHashtags(trackedProvider(deps, project.id), project, content, { caption: req.body.caption as string, xCaption: req.body.xCaption as string }, listRules(db));
       return await writeCaption(trackedProvider(deps, project.id), project, piece, content, listRules(db));
     } catch (err) {
       return reply.code(502).send({ error: (err as Error).message });

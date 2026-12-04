@@ -47,6 +47,28 @@ export function xPublisher(opts: PosterOptions = {}): Publisher {
         await page.waitForTimeout(500);
       }
 
+      // Only the composer's lists and popups owned by this textbox belong to its
+      // autocomplete. ARIA links also cover popups portaled outside the dialog.
+      const dropdownSelector = '[role="listbox"], [data-testid="typeaheadDropdown"]';
+      const composer = box.locator('xpath=ancestor::*[@role="dialog"][1]');
+      let suggestions = composer.locator(dropdownSelector);
+      const popupIds = await box.evaluate((el) =>
+        [el.getAttribute("aria-controls"), el.getAttribute("aria-owns")]
+          .flatMap((value) => (value ?? "").split(/\s+/)).filter(Boolean).map((id) => CSS.escape(id)),
+      );
+      for (const id of popupIds) {
+        const popup = page.locator(`#${id}`);
+        suggestions = suggestions.or(popup.and(page.locator(dropdownSelector))).or(popup.locator(dropdownSelector));
+      }
+      // Focus without clicking or typing dismisses autocomplete through blur, even if
+      // it disappears in the meantime. Escape could close the entire composer then.
+      await post.focus();
+      for (const dropdown of await suggestions.all()) {
+        await dropdown.waitFor({ state: "hidden", timeout: 3_000 }).catch(() => {
+          throw new PostAbort("X's hashtag suggestions didn't close. Nothing was posted.");
+        });
+      }
+      await checkCaption(box, ctx.caption);
       await ctx.shoot("before");
       ctx.submitting();
       await post.click();

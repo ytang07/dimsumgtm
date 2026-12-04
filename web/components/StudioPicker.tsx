@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { appendHashtags, type HashtagSuggestions } from "../../server/publish/hashtags";
 import { xLength } from "../../server/publish/limits";
 import { api, type Draft } from "../api";
 import { go, useApi } from "../hooks";
@@ -7,7 +8,7 @@ import { ErrorNote } from "./common";
 interface Platform { name: string; inPublish: boolean }
 interface Piece { key: string; kind: "carousel" | "infographic" | "video" | "gif" | "slides"; label: string; width: number; height: number; ratio: string; platforms: Platform[]; outputIds: number[]; suggested: { caption: string; xCaption: string } }
 interface ProjectPieces { projectId: number; title: string; updatedAt: number; pieces: Piece[] }
-interface Picked { projectId: number; piece: Piece; caption: string; xCaption: string; generating: boolean; error: string | null }
+interface Picked { projectId: number; piece: Piece; caption: string; xCaption: string; generating: boolean; suggesting: boolean; error: string | null }
 
 const fileUrl = (projectId: number, outputId: number) => `/api/studio/projects/${projectId}/outputs/${outputId}`;
 
@@ -20,16 +21,25 @@ export function StudioPicker({ onCancel }: { onCancel: () => void }) {
 
   const isPicked = (key: string) => picked.some((p) => p.piece.key === key);
   const toggle = (projectId: number, piece: Piece) =>
-    setPicked((ps) => (isPicked(piece.key) ? ps.filter((p) => p.piece.key !== piece.key) : [...ps, { projectId, piece, caption: piece.suggested.caption, xCaption: piece.suggested.xCaption, generating: false, error: null }]));
+    setPicked((ps) => (isPicked(piece.key) ? ps.filter((p) => p.piece.key !== piece.key) : [...ps, { projectId, piece, caption: piece.suggested.caption, xCaption: piece.suggested.xCaption, generating: false, suggesting: false, error: null }]));
   const patch = (key: string, change: Partial<Picked>) => setPicked((ps) => ps.map((p) => (p.piece.key === key ? { ...p, ...change } : p)));
 
-  const generate = async (p: Picked) => {
-    patch(p.piece.key, { generating: true, error: null });
+  const generate = async (p: Picked, tagsOnly = false) => {
+    if (!tagsOnly && (p.caption !== p.piece.suggested.caption || p.xCaption !== p.piece.suggested.xCaption) && !confirm("Replace the caption and the X caption with a newly generated one?")) return;
+    patch(p.piece.key, { generating: true, suggesting: tagsOnly, error: null });
     try {
-      const r = await api.post<{ caption: string; xCaption: string }>(`/api/studio/projects/${p.projectId}/caption`, { key: p.piece.key });
-      patch(p.piece.key, { generating: false, caption: r.caption, xCaption: r.xCaption });
+      const url = `/api/studio/projects/${p.projectId}/caption`;
+      if (tagsOnly) {
+        const r = await api.post<HashtagSuggestions>(url, { key: p.piece.key, mode: "hashtags", caption: p.caption, xCaption: p.xCaption });
+        setPicked((ps) => ps.map((current) => current.piece.key === p.piece.key ? { ...current, generating: false, caption: appendHashtags(current.caption, r.hashtags), xCaption: appendHashtags(current.xCaption, r.xHashtags, "x") } : current));
+      } else {
+        const r = await api.post<{ caption: string; xCaption: string }>(url, { key: p.piece.key });
+        patch(p.piece.key, { generating: false, caption: r.caption, xCaption: r.xCaption });
+      }
     } catch (e) {
       patch(p.piece.key, { generating: false, error: (e as Error).message });
+    } finally {
+      patch(p.piece.key, { suggesting: false });
     }
   };
 
@@ -101,7 +111,7 @@ export function StudioPicker({ onCancel }: { onCancel: () => void }) {
       {picked.length > 0 && (
         <section className="panel stack">
           <h2>Captions</h2>
-          <p className="faint">Each caption starts from the piece's script. Edit it, or generate a fresh one with the project's model. You can still change it in each draft.</p>
+          <p className="faint">Each caption starts from the piece's script. Edit it, or generate a fresh one with the project's model. Suggest hashtags to keep your wording. Tags appear at the end of each caption, where you can edit or remove them. X uses up to two; tags that won't fit are skipped.</p>
           {picked.map((p) => {
             const xLen = xLength(p.xCaption);
             return (
@@ -110,17 +120,18 @@ export function StudioPicker({ onCancel }: { onCancel: () => void }) {
                   <strong className="grow">
                     {projects.find((x) => x.projectId === p.projectId)?.title} · {p.piece.label} · {p.piece.ratio}
                   </strong>
+                  <button type="button" disabled={p.generating || busy} onClick={() => void generate(p, true)}>{p.suggesting ? "Suggesting…" : "Suggest hashtags"}</button>
                   <button type="button" disabled={p.generating || busy} onClick={() => void generate(p)}>
-                    {p.generating ? "Generating…" : "Generate caption"}
+                    {p.generating && !p.suggesting ? "Generating…" : "Generate caption"}
                   </button>
                 </div>
                 {p.error && <p className="problem" role="alert">{p.error}</p>}
-                <textarea value={p.caption} onChange={(e) => patch(p.piece.key, { caption: e.target.value })} rows={5} placeholder="Caption" aria-label={`Caption for ${p.piece.label}`} />
+                <textarea disabled={p.generating || busy} value={p.caption} onChange={(e) => patch(p.piece.key, { caption: e.target.value })} rows={5} placeholder="Caption" aria-label={`Caption for ${p.piece.label}`} />
                 <div className="row">
                   <span className="grow faint">X version (optional)</span>
                   <span className={xLen > 280 ? "over" : "faint"}>{xLen} / 280</span>
                 </div>
-                <textarea value={p.xCaption} onChange={(e) => patch(p.piece.key, { xCaption: e.target.value })} rows={2} placeholder="Shorter caption for X" aria-label={`X caption for ${p.piece.label}`} />
+                <textarea disabled={p.generating || busy} value={p.xCaption} onChange={(e) => patch(p.piece.key, { xCaption: e.target.value })} rows={2} placeholder="Shorter caption for X" aria-label={`X caption for ${p.piece.label}`} />
               </div>
             );
           })}

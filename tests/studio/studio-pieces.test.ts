@@ -86,6 +86,54 @@ describe("Studio pieces for New draft", () => {
     expect((await app.inject({ method: "POST", url: `/api/studio/projects/999/caption`, payload: { key } })).statusCode).toBe(404);
   });
 
+  it("generates relevant inline tags and keeps them editable through draft save and reload", async () => {
+    const { app, project, add, provider } = await setup([
+      [call("write_caption", { caption: "Notes outlive context. #AI", xCaption: "Notes outlive context.", hashtags: ["#AI", "#AgentMemory", "#Agents"], xHashtags: ["#AI", "#Agents"] })],
+    ]);
+    const output = add("gif", "carousel-4x5", GIF, { diagramN: 1 });
+    const key = (await app.inject("/api/studio/pieces")).json()[0].pieces[0].key;
+    const generated = (await app.inject({ method: "POST", url: `/api/studio/projects/${project}/caption`, payload: { key } })).json();
+    expect(generated).toEqual({ caption: "Notes outlive context. #AI\n\n#AgentMemory #Agents", xCaption: "Notes outlive context.\n\n#AI #Agents" });
+    expect(provider.requests[0].system).toContain("grounded in the piece's subject and audience");
+    const caption = generated.caption.replace("#AgentMemory", "#MyMemory").replace(" #Agents", "");
+    const res = await app.inject({ method: "POST", url: "/api/studio/drafts", payload: { items: [{ projectId: project, outputIds: [output], caption, xCaption: generated.xCaption }] } });
+    expect(res.statusCode).toBe(200);
+    const saved = (await app.inject(`/api/drafts/${res.json()[0].id}`)).json();
+    expect(saved.caption).toBe(caption);
+    expect(saved.siteCaptions.x).toBe(generated.xCaption);
+  });
+
+  it("retries invalid hashtags and keeps an X caption at its limit without truncating it", async () => {
+    const { app, project, add, provider } = await setup([
+      [call("write_caption", { caption: "Notes outlive context.", xCaption: "x".repeat(280), hashtags: ["two words"], xHashtags: ["#Agents"] })],
+      [call("write_caption", { caption: "Notes outlive context.", xCaption: "x".repeat(280), hashtags: ["#AgentMemory"], xHashtags: ["#Agents"] })],
+    ]);
+    add("gif", "carousel-4x5", GIF, { diagramN: 1 });
+    const key = (await app.inject("/api/studio/pieces")).json()[0].pieces[0].key;
+    const res = await app.inject({ method: "POST", url: `/api/studio/projects/${project}/caption`, payload: { key } });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({ caption: "Notes outlive context.\n\n#AgentMemory", xCaption: "x".repeat(280) });
+    expect(provider.requests).toHaveLength(2);
+  });
+
+  it("suggests tags from current captions without regenerating the script or persisting changes", async () => {
+    const { app, project, add, provider } = await setup([
+      [call("suggest_hashtags", { hashtags: ["AgentMemory", "#agentmemory", "#AI"], xHashtags: ["#Agents"] })],
+    ]);
+    add("gif", "carousel-4x5", GIF, { diagramN: 1 });
+    const key = (await app.inject("/api/studio/pieces")).json()[0].pieces[0].key;
+    const res = await app.inject({ method: "POST", url: `/api/studio/projects/${project}/caption`, payload: { key, mode: "hashtags", caption: "My edited script #AI", xCaption: "My short edit" } });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({ hashtags: ["#AgentMemory", "#AI"], xHashtags: ["#Agents"] });
+    const asked = JSON.stringify(provider.requests[0].messages);
+    expect(asked).toContain("My edited script #AI");
+    expect(asked).toContain("My short edit");
+    expect(asked).toContain("The agent writes notes");
+    expect((await app.inject("/api/drafts")).json()).toEqual([]);
+    expect((await app.inject({ method: "POST", url: `/api/studio/projects/${project}/caption`, payload: { key, mode: "hashtags", caption: 2 } })).statusCode).toBe(400);
+    expect((await app.inject({ method: "POST", url: `/api/studio/projects/${project}/caption`, payload: { key, mode: "unknown" } })).statusCode).toBe(400);
+  });
+
   it("makes one draft per piece with its caption and X caption, or none if any piece fails", async () => {
     const { app, project, add } = await setup();
     const s1 = add("png", "carousel-4x5", PNG, { slideN: 1, format: "carousel" });
